@@ -36,6 +36,23 @@ $tablas = [
     'configuracionActas' => null,
     // Orden de cobro de servicios por nivel
     'servicio' => null, 'ordenCobroServicio' => null,
+    // Captura de calificaciones: solo los grupos de periodos activos (la tabla completa pesa demasiado)
+    'calificaciones' => function ($q) {
+        $q->whereIn('grupoSec', function ($s) {
+            $s->select('g.gruposec')->from('grupos as g')
+                ->join('periodo as p', function ($j) { $j->on('p.idNivel', '=', 'g.idNivel')->on('p.idPeriodo', '=', 'g.idPeriodo'); })
+                ->where('p.activo', 1);
+        });
+    },
+    'ciclos' => function ($q) {
+        $q->whereIn('indexCiclo', function ($s) {
+            $s->select('c.indexCiclo')->from('calificaciones as c')
+                ->join('grupos as g', 'g.gruposec', '=', 'c.grupoSec')
+                ->join('periodo as p', function ($j) { $j->on('p.idNivel', '=', 'g.idNivel')->on('p.idPeriodo', '=', 'g.idPeriodo'); })
+                ->where('p.activo', 1);
+        });
+    },
+    'fechasCaptura' => null, 'llaveAccesoProfesor' => null, 'bitacoraFirmaCalificaciones' => null,
 ];
 
 $carpeta = __DIR__.'/datos';

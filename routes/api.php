@@ -79,6 +79,10 @@ Route::prefix('calendariopago')->group(function () {
     require base_path('routes/nomina/calendariopago.php');
 });
   
+Route::prefix('capturacalificaciones')->group(function () {
+    require base_path('routes/escolar/capturacalificaciones.php');
+});
+
 Route::prefix('carreras')->group(function () {
     require base_path('routes/escolar/carreras.php');
 });
@@ -192,6 +196,10 @@ Route::prefix('estatusfacturas')->group(function () {
     require base_path('routes/tesoreria/estatusfacturas.php');
 });
 
+Route::prefix('fechascaptura')->group(function () {
+    require base_path('routes/escolar/fechascaptura.php');
+});
+
 Route::prefix('fichas')->group(function () {
     require base_path('routes/escolar/fichas.php');
 });
@@ -255,6 +263,10 @@ Route::prefix('periodos')->group(function () {
 Route::prefix('ofertas')->group(function () {
     require base_path('routes/escolar/ofertas.php');
 });  
+
+Route::prefix('llavesacceso')->group(function () {
+    require base_path('routes/escolar/llavesacceso.php');
+});
 
 Route::prefix('medios')->group(function () {
     require base_path('routes/general/medios.php');
