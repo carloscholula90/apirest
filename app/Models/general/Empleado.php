@@ -17,6 +17,7 @@ class Empleado extends Model
     protected $fillable = [
                             'uid',
                             'secuencia',
+                            'idRegimenFiscal',
                             'fechainicio',
                             'fechabaja',
                             'idTipoContrato',

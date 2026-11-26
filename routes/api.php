@@ -276,6 +276,10 @@ Route::prefix('notas')->group(function () {
     require base_path('routes/tesoreria/notas.php');
 });
 
+Route::prefix('ordencobroservicio')->group(function () {
+    require base_path('routes/tesoreria/ordencobroservicio.php');
+});
+
 Route::prefix('pais')->group(function () {
     require base_path('routes/general/pais.php');
 });
@@ -331,6 +335,10 @@ Route::prefix('profesores')->group(function () {
 
 Route::prefix('recibos')->group(function () {
     require base_path('routes/escolar/recibos.php');
+});
+
+Route::prefix('regimenfiscal')->group(function () {
+    require base_path('routes/general/regimenfiscal.php');
 });
 
 Route::prefix('regimenesfiscales')->group(function () {

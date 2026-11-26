@@ -24,6 +24,7 @@ class Servicio extends Model
                         'orden',
                         'tipoCobro',
                         'usuarioModifica',
-                        'mostrarFichaPago'
+                        'mostrarFichaPago',
+                        'obligatorio'
     ];
 }

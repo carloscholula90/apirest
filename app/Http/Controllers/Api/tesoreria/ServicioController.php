@@ -86,17 +86,15 @@ public function index($uid, $matricula, $tipoEdoCta,$idPeriodo)
              return $data;
        
 
+    if ($data->isEmpty()) {
+        return $data;
+    }
+
     /*
-     * De los servicios principales se devuelve solamente el primero,
-     * respetando el orden aplicado por condonacion():
-     *
-     * 1. Traspaso de saldos
-     * 2. Inscripcion
-     * 3. Recargo
-     * 4. Colegiatura
-     *
-     * Los servicios que no pertenecen a ninguno de esos cuatro grupos
-     * se devuelven completos.
+     * De los servicios de cobro SECUENCIAL se devuelve solamente el primero
+     * con saldo, segun ordenCobroServicio del nivel (el mismo orden con el
+     * que la caja aplica el pago). Los servicios que no son SECUENCIAL
+     * (ESPECIFICO) se devuelven completos.
      */
     $configuracion = DB::table('configuracionTesoreria')
         ->where('idNivel', (int) $data->first()->idNivel)
@@ -124,29 +122,28 @@ public function index($uid, $matricula, $tipoEdoCta,$idPeriodo)
         ->where('idNivel', $idNivel)
         ->pluck('orden', 'idServicio');
 
-    $data = $data
-        ->sort(function ($a, $b) use ($ordenesCobro) {
-            $ordenA = (int) ($ordenesCobro->get((int) $a->idServicio) ?? 999999);
-            $ordenB = (int) ($ordenesCobro->get((int) $b->idServicio) ?? 999999);
+    /*
+     * Recargo y colegiatura forman un bloque mensual (recargo y colegiatura
+     * de cada parcialidad juntos) que ocupa la posicion del primero de esos
+     * servicios en ordenCobroServicio; igual que en la caja.
+     */
+    $serviciosMensuales = array_filter([
+        (int) ($configuracion->idServicioColegiatura ?? 0),
+        (int) ($configuracion->idServicioRecargo ?? 0),
+    ]);
+    $esMensual = fn ($s) => in_array((int) $s->idServicio, $serviciosMensuales, true);
+    $ordenDe = fn ($s) => (int) ($ordenesCobro->get((int) $s->idServicio) ?? 999999);
+    $ordenMensual = $data->filter($esMensual)->min($ordenDe);
 
-            if ($ordenA !== $ordenB) {
-                return $ordenA <=> $ordenB;
-            }
-
-            $parcialidadA = $a->parcialidad === null
-                ? 999999
-                : (int) $a->parcialidad;
-            $parcialidadB = $b->parcialidad === null
-                ? 999999
-                : (int) $b->parcialidad;
-
-            if ($parcialidadA !== $parcialidadB) {
-                return $parcialidadA <=> $parcialidadB;
-            }
-
-            return (int) $a->idServicio <=> (int) $b->idServicio;
-        })
-        ->values();
+    $claves = [];
+    foreach ($data->values() as $s) {
+        $parcialidad = $s->parcialidad === null ? 999999 : (int) $s->parcialidad;
+        $claves[] = $esMensual($s)
+            ? [$ordenMensual, $parcialidad, $ordenDe($s), (int) $s->idServicio, $s]
+            : [$ordenDe($s), $parcialidad, 0, (int) $s->idServicio, $s];
+    }
+    usort($claves, fn ($a, $b) => array_slice($a, 0, 4) <=> array_slice($b, 0, 4));
+    $data = collect(array_column($claves, 4));
 
     $creditoSaldoAnterior = 0.0;
 
@@ -194,28 +191,18 @@ public function index($uid, $matricula, $tipoEdoCta,$idPeriodo)
         return $data;
     }
 
-    $idsServiciosPrincipales = collect([
-        $configuracion->idServicioTraspasoSaldos1 ?? null,
-        $configuracion->idServicioInscripcion ?? null,
-        $configuracion->idServicioRecargo ?? null,
-        $configuracion->idServicioColegiatura ?? null,
-    ])
-        ->filter(fn ($idServicio) => $idServicio !== null)
-        ->map(fn ($idServicio) => (int) $idServicio)
-        ->unique()
-        ->values();
+    $esSecuencial = fn ($servicio) =>
+        strtoupper(trim((string) ($servicio->tipoCobro ?? ''))) === 'SECUENCIAL';
 
-    $primerServicioPrincipal = $data->first(function ($servicio) use ($idsServiciosPrincipales) {
-        return $idsServiciosPrincipales->contains((int) $servicio->idServicio);
-    });
+    $primerServicioSecuencial = $data->first(
+        fn ($servicio) => $esSecuencial($servicio) && round((float) $servicio->monto, 2) > 0
+    );
 
     $serviciosAdicionales = $data
-        ->reject(function ($servicio) use ($idsServiciosPrincipales) {
-            return $idsServiciosPrincipales->contains((int) $servicio->idServicio);
-        })
+        ->reject($esSecuencial)
         ->values();
 
-    return collect($primerServicioPrincipal ? [$primerServicioPrincipal] : [])
+    return collect($primerServicioSecuencial ? [$primerServicioSecuencial] : [])
         ->concat($serviciosAdicionales)
         ->values();
 }
@@ -282,6 +269,7 @@ public function condonacion($uid, $matricula, $tipoEdoCta, $idPeriodo)
             'cta.parcialidad',
             'cta.secuencia',
             's.cargoAutomatico as cargoAut',
+            's.tipoCobro',
         ])
         ->selectRaw("{$descripcionServicio} AS servicios")
         ->selectRaw("{$descripcionServicio} AS servicio")
@@ -311,6 +299,7 @@ public function condonacion($uid, $matricula, $tipoEdoCta, $idPeriodo)
             'cta.parcialidad',
             'cta.secuencia',
             's.cargoAutomatico',
+            's.tipoCobro',
             'ct.idServicioTraspasoSaldos1',
             'ct.idServicioInscripcion',
             'ct.idServicioRecargo',

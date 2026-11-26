@@ -457,7 +457,7 @@ class EstadoCuentaController extends Controller{
         if (file_exists($filePath)) {
             return response()->json([
                 'status' => 200,  
-                'message' => 'https://reportes.siaweb.com.mx/storage/app/public/'.$nameReport // Puedes devolver la ruta para fines de depuración
+                'message' => 'https://reportes.pruebas.siaweb.com.mx/storage/app/public/'.$nameReport // Puedes devolver la ruta para fines de depuración
             ]);
         } else {
             return response()->json([
@@ -888,7 +888,7 @@ class EstadoCuentaController extends Controller{
             if (file_exists($filePath)) 
                         return response()->json([
                             'message' => 'Registros guardados ('.$noRegistros.' de '.collect($movimientos)->count().') con un importe total de ( $ '.number_format($importe, 2, '.', ',').' de $'.number_format($importeTotal, 2, '.', ',').')',
-                            'error'   => 'https://reportes.siaweb.com.mx/storage/app/public/'.$nameReport ,
+                            'error'   => 'https://reportes.pruebas.siaweb.com.mx/storage/app/public/'.$nameReport ,
                             'status'  => 200
                         ], 200);
 
@@ -1904,7 +1904,8 @@ class EstadoCuentaController extends Controller{
                 $saldos = $this->consultarSaldosPorServicio(
                     $uid,
                     $secuencia,
-                    $idPeriodo
+                    $idPeriodo,
+                    $servicios
                 );
 
                 /*
@@ -2155,8 +2156,8 @@ class EstadoCuentaController extends Controller{
         );
     }
 
-    private function consultarSaldosPorServicio(int $uid, int $secuencia, int $idPeriodo) {
-        return DB::table('edocta as edo')
+    private function consultarSaldosPorServicio(int $uid, int $secuencia, int $idPeriodo, ?object $servicios = null) {
+        $saldos = DB::table('edocta as edo')
             ->join('alumno as al', function ($join) {
                 $join->on('al.uid', '=', 'edo.uid')
                     ->on('al.secuencia', '=', 'edo.secuencia');
@@ -2238,26 +2239,43 @@ class EstadoCuentaController extends Controller{
                     END
                 ) > 0
             ")
-            // Inscripcion primero; recargos y colegiaturas por parcialidad; otros al final.
-            ->orderByRaw("
-                CASE
-                    WHEN CAST(LEFT(edo.referencia, 3) AS UNSIGNED) = 1 THEN 0
-                    WHEN CAST(LEFT(edo.referencia, 3) AS UNSIGNED) IN (2, 3) THEN 1
-                    ELSE 2
-                END ASC
-            ")
-            ->orderByRaw('COALESCE(edo.parcialidad, 999999) ASC')
-            ->orderByRaw("
-                CASE
-                    WHEN CAST(LEFT(edo.referencia, 3) AS UNSIGNED) = 3 THEN 0
-                    WHEN CAST(LEFT(edo.referencia, 3) AS UNSIGNED) = 2 THEN 1
-                    ELSE 2
-                END ASC
-            ")
             ->orderByRaw('COALESCE(ocs.orden, 999999) ASC')
+            ->orderByRaw('COALESCE(edo.parcialidad, 999999) ASC')
             ->orderBy('edo.referencia')
             ->lockForUpdate()
             ->get();
+
+        return $this->ordenarSaldosPorOrdenCobro($saldos, $servicios);
+    }
+
+    /**
+     * Ordena los saldos segun ordenCobroServicio del nivel. Recargos y
+     * colegiaturas forman un bloque mensual (recargo y colegiatura de cada
+     * parcialidad juntos) que ocupa la posicion del primero de esos servicios
+     * en ordenCobroServicio; los demas servicios respetan su propio orden.
+     */
+    private function ordenarSaldosPorOrdenCobro($saldos, ?object $servicios)
+    {
+        $mensuales = array_filter([
+            (int) ($servicios->idServicioColegiatura ?? 0),
+            (int) ($servicios->idServicioRecargo ?? 0),
+        ]);
+        $esMensual = fn ($s) => in_array((int) $s->idServicio, $mensuales, true);
+        $orden = fn ($s) => $s->ordenCobro ?? 999999;
+
+        $ordenMensual = $saldos->filter($esMensual)->min($orden);
+
+        $claves = [];
+        foreach ($saldos->values() as $i => $s) {
+            $parcialidad = $s->parcialidad ?? 999999;
+            $claves[] = $esMensual($s)
+                ? [$ordenMensual, $parcialidad, $orden($s), $i, $s]
+                : [$orden($s), $parcialidad, 0, $i, $s];
+        }
+
+        usort($claves, fn ($a, $b) => array_slice($a, 0, 4) <=> array_slice($b, 0, 4));
+
+        return collect(array_column($claves, 4));
     }
 
     private function obtenerCreditoSaldoAnterior(
@@ -2337,7 +2355,7 @@ class EstadoCuentaController extends Controller{
                 $importeTotal, 2, '.', ',' )
         );
         $urlReporte = $reporte
-            ? 'https://reportes.siaweb.com.mx/storage/app/public/'
+            ? 'https://reportes.pruebas.siaweb.com.mx/storage/app/public/'
                 .basename($reporte)
             : null;
 

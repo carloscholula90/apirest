@@ -72,20 +72,30 @@ class EmpleadoController extends Controller{
     public function store(Request $request){
         $validator = $this->validatePersona($request);
 
-        if ($validator->fails()) 
-            return $this->returnEstatus('Error en la validación de los datos',400,$validator->errors()); 
-      
-         //Valido si la persona ya existe
-         $personas = Persona::select('persona.curp' )
-                                        ->where('persona.curp', $request->curp)
-                                        ->get();   
+        if ($validator->fails())
+            return $this->returnEstatus('Error en la validación de los datos',400,$validator->errors());
 
-        if ($personas->isEmpty()) {
-                $maxId = Persona::max('uid');  
-                $newId = $maxId ? $maxId + 1 : 1;  
-                $persona = Persona::create([
+        // empleado.idRegimenFiscal es obligatorio (llave a regimenFiscal). Si la pantalla aún no lo manda
+        // se usa 1 (RESICO), el régimen que tienen los empleados registrados.
+        $idRegimenFiscal = (int) ($request->input('idRegimenFiscal') ?: 1);
+        if (!DB::table('regimenFiscal')->where('idRegimenFiscal', $idRegimenFiscal)->exists())
+            return $this->returnEstatus('Error en la validación de los datos', 400, ['idRegimenFiscal' => ['El régimen fiscal no existe.']]);
+
+         //Valido si la persona ya existe
+         $curp = strtoupper(trim($request->curp));
+         $uidExistente = Persona::where('curp', $curp)->value('uid');
+
+         if ($uidExistente && Empleado::where('uid', $uidExistente)->where('secuencia', 1)->exists())
+            return $this->returnEstatus('Error en la validación de los datos', 400, ['curp' => ['Esta CURP ya está registrada como empleado.']]);
+
+        // Todo o nada: si el empleado no se guarda tampoco queda la persona sin empleado
+        $newId = DB::transaction(function () use ($request, $curp, $uidExistente, $idRegimenFiscal) {
+            if (!$uidExistente) {
+                $maxId = Persona::max('uid');
+                $newId = $maxId ? $maxId + 1 : 1;
+                Persona::create([
                                 'uid' => $newId,
-                                'curp' => strtoupper(trim($request->curp)),
+                                'curp' => $curp,
                                 'nombre' => strtoupper(trim($request->nombre)),
                                 'primerApellido' => strtoupper(trim($request->primerApellido)),
                                 'segundoApellido' => strtoupper(trim($request->segundoApellido)),
@@ -96,20 +106,26 @@ class EmpleadoController extends Controller{
                                 'idCiudad' => $request->idCiudad,
                                 'idEdoCivil' => $request->idEdoCivil
                 ]);
-            }            
-         else { // Ya existe como empleado entonces si tiene creamos el integra
-                $integra = Integra::create(['uid' => $newId,'secuencia' =>1,'idRol'=> 1]);
-            } 
-       
-        $empleado = Empleado::create([
+            } else { // La persona ya existe (por ejemplo como alumno): se le agrega el rol de empleado
+                $newId = $uidExistente;
+                if (!Integra::where('uid', $newId)->where('idRol', 1)->exists())
+                    Integra::create(['uid' => $newId,'secuencia' =>1,'idRol'=> 1]);
+            }
+
+            Empleado::create([
                                 'uid'=> $newId,
                                 'secuencia'=>1,
+                                'idRegimenFiscal'=>$idRegimenFiscal,
                                 'fechainicio'=>$request->fechainicio,
                                 'fechabaja'=>$request->fechabaja,
                                 'gradoEstudios'=>$request->gradoEstudios,
                                 'idTipoContrato'=>$request->idTipoContrato,
                                 'idPuesto'=>$request->idPuesto
-        ]);
+            ]);
+
+            return $newId;
+        });
+
         return response()->json([
                                 'status' => 200,
                                 'uid' => $newId,
@@ -132,39 +148,128 @@ class EmpleadoController extends Controller{
                                         'fechainicio'=> 'required|date_format:Y-m-d',
                                         'gradoEstudios'=> 'required|max:5',
                                         'idPuesto'=> 'required|max:5',
-                                        'idTipoContrato'=> 'required|numeric|max:5'
+                                        'idTipoContrato'=> 'required|numeric|max:5',
+                                        'idRegimenFiscal'=> 'nullable|integer'
         ]);
     }
 
-     public function update(Request $request, $uid){
+     // PUT /empleados/{uid}; también acepta PUT /empleados con el uid en el cuerpo, como lo declaraba la ruta anterior
+     public function update(Request $request, $uid = null){
+        $uid = (int) ($uid ?? $request->input('uid'));
+        if (!$uid)
+            return $this->returnEstatus('Error en la validación de los datos', 400, ['uid' => ['Indica el empleado a modificar.']]);
+
         $validator = $this->validatePersona($request);
 
-        if ($validator->fails()) 
-            return $this->returnEstatus('Error en la validación de los datos',400,$validator->errors()); 
-      
-        $persona = Persona::find($uid);    
-        $persona->curp = $request->curp;
-        $persona->nombre = strtoupper(trim($request->nombre));
-        $persona->primerApellido = strtoupper(trim($request->primerApellido));
-        $persona->segundoApellido = strtoupper(trim($request->segundoApellido));
-        $persona->fechaNacimiento = $request->fechaNacimiento;
-        $persona->sexo = $request->sexo;
-        $persona->idPais = $request->idPais;
-        $persona->idEstado = $request->idEstado;
-        $persona->idCiudad = $request->idCiudad;
-        $persona->idEdoCivil = $request->idEdoCivil;
-        $persona->save();
+        if ($validator->fails())
+            return $this->returnEstatus('Error en la validación de los datos',400,$validator->errors());
 
-        $empleado = Empleado::where('uid', $uid);
-        $empleado->fechainicio = $request->fechainicio;
-        $empleado->gradoEstudios = $request->gradoEstudios;
-        $empleado->idPuesto = $request->idPuesto;
-        $empleado->idTipoContrato = $request->idTipoContrato;
-        $empleado->save();
+        $persona = Persona::find($uid);
+        if (!$persona || !Empleado::where('uid', $uid)->where('secuencia', 1)->exists())
+            return $this->returnEstatus('Empleado no encontrado', 404, null);
 
-        return $this->returnData('empleado',$empleado,200);        
+        // La CURP no puede quedar repetida con la de otra persona
+        $curp = strtoupper(trim($request->curp));
+        if (Persona::where('curp', $curp)->where('uid', '<>', $uid)->exists())
+            return $this->returnEstatus('Error en la validación de los datos', 400, ['curp' => ['Esta CURP ya pertenece a otra persona.']]);
+
+        $camposEmpleado = [
+            'fechainicio' => $request->fechainicio,
+            'gradoEstudios' => $request->gradoEstudios,
+            'idPuesto' => $request->idPuesto,
+            'idTipoContrato' => $request->idTipoContrato,
+        ];
+        // fechabaja e idRegimenFiscal solo cambian si llegan, para no borrarlos desde pantallas que no los mandan
+        if ($request->has('fechabaja'))
+            $camposEmpleado['fechabaja'] = $request->input('fechabaja') ?: null;
+        if ($request->filled('idRegimenFiscal')) {
+            if (!DB::table('regimenFiscal')->where('idRegimenFiscal', (int) $request->idRegimenFiscal)->exists())
+                return $this->returnEstatus('Error en la validación de los datos', 400, ['idRegimenFiscal' => ['El régimen fiscal no existe.']]);
+            $camposEmpleado['idRegimenFiscal'] = (int) $request->idRegimenFiscal;
+        }
+
+        DB::transaction(function () use ($persona, $request, $curp, $uid, $camposEmpleado) {
+            $persona->curp = $curp;
+            $persona->nombre = strtoupper(trim($request->nombre));
+            $persona->primerApellido = strtoupper(trim($request->primerApellido));
+            $persona->segundoApellido = strtoupper(trim($request->segundoApellido));
+            $persona->fechaNacimiento = $request->fechaNacimiento;
+            $persona->sexo = strtoupper(trim($request->sexo));
+            $persona->idPais = $request->idPais;
+            $persona->idEstado = $request->idEstado;
+            $persona->idCiudad = $request->idCiudad;
+            $persona->idEdoCivil = $request->idEdoCivil;
+            $persona->save();
+
+            // empleado tiene llave compuesta; se actualiza con consulta, no con el modelo
+            DB::table('empleado')->where('uid', $uid)->where('secuencia', 1)->update($camposEmpleado);
+        });
+
+        $empleado = DB::table('empleado')->where('uid', $uid)->where('secuencia', 1)->first();
+
+        return $this->returnData('empleado',$empleado,200);
      }
     
+    /**
+     * PUT /empleados/{uid}/baja
+     * Body: {"fechabaja": "2026-11-30"}. Registra o cambia la fecha de baja del empleado.
+     */
+    public function registrarBaja(Request $request, $uid)
+    {
+        $validator = Validator::make($request->all(), [
+            'fechabaja' => 'required|date_format:Y-m-d',
+        ], [
+            'fechabaja.required' => 'Indica la fecha de baja.',
+            'fechabaja.date_format' => 'La fecha de baja debe tener el formato AAAA-MM-DD.',
+        ]);
+
+        if ($validator->fails())
+            return $this->returnEstatus('Error en la validación de los datos', 400, $validator->errors());
+
+        $empleado = DB::table('empleado')->where('uid', (int) $uid)->where('secuencia', 1)->first();
+        if (!$empleado)
+            return $this->returnEstatus('Empleado no encontrado', 404, null);
+
+        // La baja no puede ser anterior al inicio del contrato
+        if ($empleado->fechainicio && $request->fechabaja < substr($empleado->fechainicio, 0, 10))
+            return $this->returnEstatus('Error en la validación de los datos', 400, [
+                'fechabaja' => ['La fecha de baja no puede ser anterior a la fecha de inicio (' . substr($empleado->fechainicio, 0, 10) . ').'],
+            ]);
+
+        DB::table('empleado')->where('uid', (int) $uid)->where('secuencia', 1)
+            ->update(['fechabaja' => $request->fechabaja]);
+
+        return $this->returnData('empleado', $this->empleadoBaja((int) $uid), 200);
+    }
+
+    /**
+     * DELETE /empleados/{uid}/baja
+     * Quita la fecha de baja: el empleado vuelve a quedar activo.
+     */
+    public function quitarBaja($uid)
+    {
+        if (!DB::table('empleado')->where('uid', (int) $uid)->where('secuencia', 1)->exists())
+            return $this->returnEstatus('Empleado no encontrado', 404, null);
+
+        DB::table('empleado')->where('uid', (int) $uid)->where('secuencia', 1)
+            ->update(['fechabaja' => null]);
+
+        return $this->returnData('empleado', $this->empleadoBaja((int) $uid), 200);
+    }
+
+    private function empleadoBaja(int $uid)
+    {
+        $e = DB::table('empleado')->where('uid', $uid)->where('secuencia', 1)
+            ->select('uid', 'fechainicio', 'fechabaja')->first();
+
+        return [
+            'uid' => (int) $e->uid,
+            'fechainicio' => $e->fechainicio ? substr($e->fechainicio, 0, 10) : null,
+            'fechabaja' => $e->fechabaja ? substr($e->fechabaja, 0, 10) : null,
+            'activo' => $e->fechabaja === null,
+        ];
+    }
+
     public function destroy($uid){
 
        $count = Integra::where('uid', $uid)->where('idRol',1)->count();
@@ -261,7 +366,7 @@ class EmpleadoController extends Controller{
         if (file_exists($path))  {
             return response()->json([
                 'status' => 200,  
-                'message' => 'https://reportes.siaweb.com.mx/storage/app/public/empleados_rpt.xlsx' // URL pública para descargar el archivo
+                'message' => 'https://reportes.pruebas.siaweb.com.mx/storage/app/public/empleados_rpt.xlsx' // URL pública para descargar el archivo
             ]);
         } else {
             return response()->json([

@@ -34,6 +34,8 @@ $tablas = [
     'impuestos' => null, 'pago' => null, 'detallePago' => null,
     // Firmantes predeterminados del acta por nivel (uids de persona)
     'configuracionActas' => null,
+    // Orden de cobro de servicios por nivel
+    'servicio' => null, 'ordenCobroServicio' => null,
 ];
 
 $carpeta = __DIR__.'/datos';
