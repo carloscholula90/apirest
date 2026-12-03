@@ -885,7 +885,7 @@ public function obtenerAsignaturas($grupo){
 
         return response()->json([
             'status'  => 200,
-            'message' => 'https://reportes.pruebas.siaweb.com.mx/storage/app/public/grupos_rpt.xlsx'
+            'message' => config('siaweb.reportes_url') . 'grupos_rpt.xlsx'
         ]);
 
     } else {

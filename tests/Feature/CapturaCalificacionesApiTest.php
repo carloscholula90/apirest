@@ -8,11 +8,14 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use PhpOffice\PhpSpreadsheet\IOFactory;
+use Tests\FirmaWebAuthnDePrueba;
 use Tests\TestCase;
 
 // Captura de calificaciones del profesor, en SQLite en memoria con columnas reales
 class CapturaCalificacionesApiTest extends TestCase
 {
+    use FirmaWebAuthnDePrueba;
+
     private const PROFE = 100;
     private const OTRO = 200;
     private const LLAVE = 'LlaveDePrueba_1234567890';
@@ -59,6 +62,8 @@ class CapturaCalificacionesApiTest extends TestCase
             $t->integer('idNivel'); $t->integer('idPeriodo'); $t->integer('parcial'); $t->date('fechaInicio'); $t->date('fechaFin');
         });
         (require base_path('database/migrations/2026_11_25_000001_create_llave_acceso_tables.php'))->up();
+        (require base_path('database/migrations/2026_12_02_000001_add_fecha_uso_to_bitacora_firma.php'))->up();
+        (require base_path('database/migrations/2026_12_02_000002_create_reto_firma_calificaciones_table.php'))->up();
 
         DB::table('persona')->insert([
             ['uid' => self::PROFE, 'nombre' => 'PROFE', 'primerApellido' => 'UNO', 'segundoApellido' => null],
@@ -90,7 +95,7 @@ class CapturaCalificacionesApiTest extends TestCase
             ['idNivel' => 5, 'idPeriodo' => 112, 'parcial' => 2, 'fechaInicio' => '2026-10-26', 'fechaFin' => '2026-11-01'],
             ['idNivel' => 5, 'idPeriodo' => 112, 'parcial' => 3, 'fechaInicio' => '2026-11-23', 'fechaFin' => '2026-11-29'],
         ]);
-        DB::table('llaveAccesoProfesor')->insert(['uid' => self::PROFE, 'credentialId' => self::LLAVE, 'activo' => 1, 'contadorFirmas' => 0, 'fechaRegistro' => '2026-09-01 10:00:00']);
+        DB::table('llaveAccesoProfesor')->insert(['uid' => self::PROFE, 'credentialId' => self::LLAVE, 'llavePublica' => $this->crearLlaveDispositivo(), 'activo' => 1, 'contadorFirmas' => 0, 'fechaRegistro' => '2026-09-01 10:00:00']);
 
         $this->hoy('2026-10-28 12:00:00'); // parcial 2 abierto
     }
@@ -108,7 +113,8 @@ class CapturaCalificacionesApiTest extends TestCase
 
     private function firmar(int $grupoSec, int $parcial): string
     {
-        return $this->postJson('/api/llavesacceso/validar', ['uid' => self::PROFE, 'credentialId' => self::LLAVE, 'grupoSec' => $grupoSec, 'parcial' => $parcial])
+        $reto = $this->postJson('/api/llavesacceso/reto', ['uid' => self::PROFE, 'grupoSec' => $grupoSec, 'parcial' => $parcial])->assertOk()->json('reto.reto');
+        return $this->postJson('/api/llavesacceso/validar', ['uid' => self::PROFE, 'credentialId' => self::LLAVE, 'grupoSec' => $grupoSec, 'parcial' => $parcial] + $this->firmaDispositivo($reto))
             ->assertOk()->json('firma.folio');
     }
 
@@ -156,13 +162,37 @@ class CapturaCalificacionesApiTest extends TestCase
         $this->assertEquals(8.3, DB::table('calificaciones')->where(['indexCiclo' => 2, 'grupoSec' => 10])->value('Parcial2'));
         $this->assertNull(DB::table('calificaciones')->where(['indexCiclo' => 2, 'grupoSec' => 10])->value('CF'));
 
-        // Fuera de rango y renglones de otro grupo
+        // Fuera de rango y renglones de otro grupo: se rechazan sin gastar el folio
+        $folio = $this->firmar(10, 2);
         $this->putJson('/api/capturacalificaciones/grupo/10', ['uid' => self::PROFE, 'folio' => $folio, 'calificaciones' => [['indexCiclo' => 2, 'secPlan' => 7, 'valor' => 11]]])->assertStatus(400);
         $this->putJson('/api/capturacalificaciones/grupo/10', ['uid' => self::PROFE, 'folio' => $folio, 'calificaciones' => [['indexCiclo' => 3, 'secPlan' => 9, 'valor' => 7]]])->assertStatus(400);
+        $this->assertNull(DB::table('bitacoraFirmaCalificaciones')->where('folio', $folio)->value('fechaUso'));
 
         // La firma vence a los 15 minutos
         $this->hoy('2026-10-28 12:20:00');
         $this->putJson('/api/capturacalificaciones/grupo/10', $datos + ['folio' => $folio])->assertStatus(403);
+    }
+
+    public function test_el_folio_ampara_un_solo_guardado(): void
+    {
+        $folio = $this->firmar(10, 2);
+
+        // Un guardado con todas las notas del grupo usa el folio
+        $this->putJson('/api/capturacalificaciones/grupo/10', ['uid' => self::PROFE, 'folio' => $folio, 'calificaciones' => [
+            ['indexCiclo' => 1, 'secPlan' => 7, 'valor' => 9],
+            ['indexCiclo' => 2, 'secPlan' => 7, 'valor' => 8],
+        ]])->assertOk();
+        $this->assertNotNull(DB::table('bitacoraFirmaCalificaciones')->where('folio', $folio)->value('fechaUso'));
+
+        // Aunque sea para cambiar una sola nota, el mismo folio ya no sirve
+        $this->putJson('/api/capturacalificaciones/grupo/10', ['uid' => self::PROFE, 'folio' => $folio, 'calificaciones' => [['indexCiclo' => 2, 'secPlan' => 7, 'valor' => 5]]])
+            ->assertStatus(403)->assertJsonFragment(['message' => 'Esta firma ya se usó para guardar; vuelve a firmar con tu llave de acceso.']);
+        $this->assertEquals(8.0, DB::table('calificaciones')->where(['indexCiclo' => 2, 'grupoSec' => 10])->value('Parcial2'));
+
+        // Con una firma nueva sí guarda
+        $this->putJson('/api/capturacalificaciones/grupo/10', ['uid' => self::PROFE, 'folio' => $this->firmar(10, 2), 'calificaciones' => [['indexCiclo' => 2, 'secPlan' => 7, 'valor' => 5]]])
+            ->assertOk();
+        $this->assertEquals(5.0, DB::table('calificaciones')->where(['indexCiclo' => 2, 'grupoSec' => 10])->value('Parcial2'));
     }
 
     public function test_en_el_ultimo_parcial_calcula_la_final(): void

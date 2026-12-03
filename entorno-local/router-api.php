@@ -30,6 +30,12 @@ foreach (array_keys(config('database.connections')) as $nombre) {
 config(['database.default' => 'siaweb_local', 'database.connections' => $conexiones]);
 Illuminate\Support\Facades\DB::purge();
 
+// Secreto compartido con router-pagina.php para el permiso de registrar llaves (solo local)
+config(['siaweb.secreto_llaves' => 'solo-entorno-local-secreto-llaves-siaweb']);
+
+// Ligas de reportes: en local se usan las de pruebas, como antes de pasar la URL al .env
+config(['siaweb.reportes_url' => 'https://reportes.pruebas.siaweb.com.mx/storage/app/public/']);
+
 // Funciones de MySQL que usan los controladores y SQLite no trae
 $pdo = Illuminate\Support\Facades\DB::connection()->getPdo();
 $pdo->sqliteCreateFunction('CONCAT', function (...$p) {

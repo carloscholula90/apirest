@@ -13,7 +13,8 @@ if (session_status() === PHP_SESSION_NONE) {
 
 /*
  * ID de quien inició sesión. Se busca en las claves de sesión más comunes del layout.
- * Solo en el entorno local (SIAWEB_API_URL definida) se acepta ?uid= para probar como un profesor.
+ * Solo en el entorno local (SIAWEB_ENTORNO_LOCAL=1, lo pone entorno-local/router-pagina.php) se acepta ?uid=
+ * para probar como un profesor. No depende de SIAWEB_API_URL porque esa también se usa en servidores reales.
  */
 function ccaUidSesion()
 {
@@ -22,13 +23,30 @@ function ccaUidSesion()
             return (int) $_SESSION[$clave];
         }
     }
-    if (getenv('SIAWEB_API_URL') && isset($_GET['uid']) && ctype_digit((string) $_GET['uid'])) {
+    if (getenv('SIAWEB_ENTORNO_LOCAL') === '1' && isset($_GET['uid']) && ctype_digit((string) $_GET['uid'])) {
         return (int) $_GET['uid'];
     }
     return 0;
 }
 
 $uidSesion = ccaUidSesion();
+
+/*
+ * Permiso para registrar una llave de acceso: lo firma este servidor (que sí conoce la sesión) con un secreto
+ * que comparte con apirest, para que nadie pueda registrar una llave a nombre de otro profesor.
+ * El secreto se toma de la variable de entorno SIAWEB_SECRETO_LLAVES o de la constante del mismo nombre.
+ */
+function ccaPermisoRegistroLlave($uid)
+{
+    $secreto = getenv('SIAWEB_SECRETO_LLAVES') ?: (defined('SIAWEB_SECRETO_LLAVES') ? constant('SIAWEB_SECRETO_LLAVES') : '');
+    if (!$uid || strlen($secreto) < 32) {
+        return '';
+    }
+    $b64 = function ($b) { return rtrim(strtr(base64_encode($b), '+/', '-_'), '='); };
+    $datos = 'registro-llave|' . (int) $uid . '|' . (time() + 8 * 3600); // vale una jornada
+    return $b64($datos) . '.' . $b64(hash_hmac('sha256', $datos, $secreto, true));
+}
+$permisoLlave = ccaPermisoRegistroLlave($uidSesion);
 // Diagnóstico: si no se encontró el ID, solo los NOMBRES de las claves de sesión (nunca sus valores) van a la consola
 $clavesSesion = $uidSesion ? [] : array_keys(isset($_SESSION) && is_array($_SESSION) ? $_SESSION : []);
 $jsonOpciones = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT;
@@ -225,6 +243,7 @@ $jsonOpciones = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_
 
     var API = <?= json_encode($apiUrl, $jsonOpciones) ?>;
     var UID = <?= (int) $uidSesion ?>;
+    var PERMISO_LLAVE = <?= json_encode($permisoLlave, $jsonOpciones) ?>;
     var POR_PAGINA = 5;
     var MIN_FOLIO = 15;
 
@@ -593,7 +612,7 @@ $jsonOpciones = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_
       for (var i = 0; i < s.length; i++) b[i] = s.charCodeAt(i);
       return b.buffer;
     }
-    function reto() { var r = new Uint8Array(32); window.crypto.getRandomValues(r); return r; }
+    function retoRegistro() { var r = new Uint8Array(32); window.crypto.getRandomValues(r); return r; }
     function soportaLlaves() { return !!(window.PublicKeyCredential && navigator.credentials && window.isSecureContext); }
     function nombreDispositivo() {
       var ua = navigator.userAgent;
@@ -629,7 +648,7 @@ $jsonOpciones = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_
       } else if (paso === 'registro') {
         titulo = 'Crear llave de acceso';
         cuerpo += '<div><div style="font-weight:700;margin-bottom:6px">Primero crea tu llave de acceso</div><div style="color:var(--cca-text-muted)">Las calificaciones se firman con una llave de acceso ligada a tu ID. Se crea una sola vez en este equipo con Windows Hello, huella, rostro o una llave de seguridad USB.</div>' +
-          '<div class="cca-sub" style="margin-top:6px">SIAWEB nunca recibe tu huella ni tu PIN: solo guarda el identificador de la llave para validar tus firmas.</div></div>';
+          '<div class="cca-sub" style="margin-top:6px">SIAWEB nunca recibe tu huella ni tu PIN: solo guarda el identificador y la llave pública de tu dispositivo para verificar tus firmas.</div></div>';
         pie = '<button type="button" class="cca-btn secundario" data-bs-dismiss="modal">Cancelar</button><button type="button" class="cca-btn primario" id="cca-crear-llave">Crear llave de acceso</button>';
       } else if (paso === 'verificar') {
         cuerpo += '<div><div style="font-weight:700;margin-bottom:6px">Confirma que eres tú</div><div style="color:var(--cca-text-muted)">Tu dispositivo te pedirá Windows Hello, huella o tu llave de seguridad. Las calificaciones quedan registradas a tu nombre con la fecha y hora de la firma.</div></div>';
@@ -667,9 +686,13 @@ $jsonOpciones = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_
 
     // Registro: el dispositivo crea la llave y se guarda su identificador alfanumérico ligado al uid
     $(document).on('click', '#cca-crear-llave', function () {
+      if (!PERMISO_LLAVE) {
+        pasoFirma('error', 'El registro de llaves de acceso no está configurado en el sitio. Avisa a sistemas.');
+        return;
+      }
       pasoFirma('esperando', 'Creando tu llave en este dispositivo…');
       navigator.credentials.create({ publicKey: {
-        challenge: reto(),
+        challenge: retoRegistro(),
         rp: { name: 'SIAWEB' },
         user: { id: new TextEncoder().encode(String(UID)), name: String(UID), displayName: 'SIAWEB ' + UID },
         pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
@@ -678,7 +701,9 @@ $jsonOpciones = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_
       } }).then(function (cred) {
         var publica = null;
         try { if (cred.response.getPublicKey) publica = aB64url(cred.response.getPublicKey()); } catch (e) { publica = null; }
-        return api('POST', '/llavesacceso', { uid: UID, credentialId: aB64url(cred.rawId), llavePublica: publica, dispositivo: nombreDispositivo() });
+        // Sin llave pública el servidor no puede verificar las firmas
+        if (!publica) throw 'Tu navegador no entregó la llave pública. Actualiza Chrome, Edge o Safari e inténtalo de nuevo.';
+        return api('POST', '/llavesacceso', { uid: UID, permiso: PERMISO_LLAVE, credentialId: aB64url(cred.rawId), llavePublica: publica, dispositivo: nombreDispositivo() });
       }).then(function (r) {
         estado.llaves = [r.llave];
         pasoFirma('verificar');
@@ -687,22 +712,28 @@ $jsonOpciones = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_
       });
     });
 
-    // Firma: el dispositivo firma, el servidor valida la llave contra el uid, deja bitácora y da un folio
+    // Firma: el servidor da un reto, el dispositivo lo firma y el servidor verifica la firma con la llave
+    // pública; si es válida deja bitácora y da un folio de un solo uso para guardar
     function firmarYGuardar() {
-      var g = estado.captura.grupo, parcial = g.parciales === 0 ? 0 : g.parcialEnCaptura, credencial = null;
+      var g = estado.captura.grupo, parcial = g.parciales === 0 ? 0 : g.parcialEnCaptura, reto = null;
       estado.firmando = true;
       actualizarResumen();
       pasoFirma('esperando');
-      navigator.credentials.get({ publicKey: {
-        challenge: reto(),
-        allowCredentials: $.map(estado.llaves, function (l) { return { type: 'public-key', id: deB64url(l.credentialId) }; }),
-        userVerification: 'required', timeout: 120000
-      } }).then(function (asercion) {
-        credencial = aB64url(asercion.rawId);
-        var datos = new DataView(asercion.response.authenticatorData);
-        var contador = datos.byteLength >= 37 ? datos.getUint32(33) : 0;
-        return api('POST', '/llavesacceso/validar', { uid: UID, credentialId: credencial, grupoSec: g.grupoSec, parcial: parcial, contadorFirmas: contador });
-      }, function () { throw 'No se pudo verificar tu llave de acceso: cancelaste la ventana o el dispositivo no la reconoció.'; })
+      api('POST', '/llavesacceso/reto', { uid: UID, grupoSec: g.grupoSec, parcial: parcial }).then(function (r) {
+        reto = r.reto.reto;
+        return navigator.credentials.get({ publicKey: {
+          challenge: deB64url(reto),
+          allowCredentials: $.map(estado.llaves, function (l) { return { type: 'public-key', id: deB64url(l.credentialId) }; }),
+          userVerification: 'required', timeout: 120000
+        } }).then(null, function () { throw 'No se pudo verificar tu llave de acceso: cancelaste la ventana o el dispositivo no la reconoció.'; });
+      }).then(function (asercion) {
+        return api('POST', '/llavesacceso/validar', {
+          uid: UID, credentialId: aB64url(asercion.rawId), grupoSec: g.grupoSec, parcial: parcial, reto: reto,
+          clientDataJSON: aB64url(asercion.response.clientDataJSON),
+          authenticatorData: aB64url(asercion.response.authenticatorData),
+          firma: aB64url(asercion.response.signature)
+        });
+      })
         .then(function (r) {
           var firma = r.firma;
           return api('PUT', '/capturacalificaciones/grupo/' + g.grupoSec, { uid: UID, folio: firma.folio, calificaciones: filasAGuardar() })

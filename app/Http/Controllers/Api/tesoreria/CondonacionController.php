@@ -358,7 +358,7 @@ class CondonacionController extends Controller
         if (file_exists($fullPath)) {
             return response()->json([
                 'status' => 200,
-                'message' => 'https://reportes.pruebas.siaweb.com.mx/storage/app/public/' . $fileName
+                'message' => config('siaweb.reportes_url') . $fileName
             ]);
         }
 
@@ -408,7 +408,7 @@ class CondonacionController extends Controller
         if (file_exists($filePath)) {
             return response()->json([
                 'status' => 200,
-                'message' => 'https://reportes.pruebas.siaweb.com.mx/storage/app/public/' . $nameReport
+                'message' => config('siaweb.reportes_url') . $nameReport
             ]);
         }
 
@@ -544,7 +544,7 @@ class CondonacionController extends Controller
         if (file_exists($filePath)) {
             return response()->json([
                 'status' => 200,  
-                'message' => 'https://reportes.pruebas.siaweb.com.mx/storage/app/public/'.$nameReport // Puedes devolver la ruta para fines de depuración
+                'message' => config('siaweb.reportes_url').$nameReport // Puedes devolver la ruta para fines de depuración
             ]);
         } else {
             return response()->json([

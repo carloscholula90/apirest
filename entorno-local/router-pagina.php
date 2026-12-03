@@ -55,6 +55,10 @@ if (!is_file($archivo)) {
 }
 
 putenv('SIAWEB_API_URL=http://127.0.0.1:8000/api');
+// Permite ?uid= en las pantallas para probar como un profesor (solo local)
+putenv('SIAWEB_ENTORNO_LOCAL=1');
+// Mismo secreto que router-api.php (solo local)
+putenv('SIAWEB_SECRETO_LLAVES=solo-entorno-local-secreto-llaves-siaweb');
 // crud/utils.php y crud/get.php del layout real se sustituyen por archivos vacíos
 chdir(__DIR__.'/stubs');
 ?><!doctype html>

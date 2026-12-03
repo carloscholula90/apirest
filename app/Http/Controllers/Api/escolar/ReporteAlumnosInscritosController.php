@@ -69,7 +69,7 @@ class ReporteAlumnosInscritosController extends Controller
 
         return response()->json([
             'status' => 200,
-            'message' => 'https://reportes.pruebas.siaweb.com.mx/storage/app/public/'.$nombre,
+            'message' => config('siaweb.reportes_url').$nombre,
         ]);
     }
 

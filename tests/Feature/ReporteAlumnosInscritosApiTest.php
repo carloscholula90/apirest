@@ -19,6 +19,7 @@ class ReporteAlumnosInscritosApiTest extends TestCase
         config([
             'database.default' => 'inscritos_test',
             'database.connections.inscritos_test' => ['driver' => 'sqlite', 'database' => ':memory:', 'prefix' => ''],
+            'siaweb.reportes_url' => 'https://reportes.pruebas.siaweb.com.mx/storage/app/public/',
         ]);
         DB::purge('inscritos_test');
 
@@ -81,7 +82,7 @@ class ReporteAlumnosInscritosApiTest extends TestCase
     public function test_excel_trae_los_alumnos_del_rango_con_sus_columnas(): void
     {
         [$url, $ruta] = $this->archivo($this->getJson('/api/alumnos/inscritosFechasExc/2026-08-01/2026-08-31'));
-        $this->assertMatchesRegularExpression('#^https://reportes\.siaweb\.com\.mx/storage/app/public/alumnosInscritosRpt_\d{8}_\d{6}_[0-9a-f]{6}\.xlsx$#', $url);
+        $this->assertMatchesRegularExpression('#^https://reportes\.pruebas\.siaweb\.com\.mx/storage/app/public/alumnosInscritosRpt_\d{8}_\d{6}_[0-9a-f]{6}\.xlsx$#', $url);
 
         $lector = \PhpOffice\PhpSpreadsheet\IOFactory::createReader('Xlsx');
         $lector->setReadDataOnly(true);

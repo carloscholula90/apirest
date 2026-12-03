@@ -236,7 +236,7 @@ class ReciboController extends Controller
     if (file_exists($filePath)) {
         return response()->json([
             'status' => 200,
-            'message' => 'https://reportes.pruebas.siaweb.com.mx/storage/app/public/' . $nameReport
+            'message' => config('siaweb.reportes_url') . $nameReport
         ]);
     } else {
         return response()->json([

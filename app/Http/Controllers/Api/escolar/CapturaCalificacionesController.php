@@ -24,6 +24,7 @@ use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
  *   en hora de México. La final directa (0 parciales) usa la ventana del parcial 1.
  * - Al capturar el último parcial se calcula CF = promedio de los parciales (un decimal).
  * - Guardar exige un folio de firma aprobado en `bitacoraFirmaCalificaciones` (WebAuthn, ver LlaveAccesoController).
+ *   El folio es de un solo uso: al guardar se llena `fechaUso` y ya no sirve para otro guardado.
  */
 class CapturaCalificacionesController extends Controller
 {
@@ -184,6 +185,10 @@ class CapturaCalificacionesController extends Controller
         if (!$firma) {
             return $this->returnEstatus('La firma no es válida o ya venció; vuelve a firmar con tu llave de acceso.', 403, null);
         }
+        // Folio de un solo uso: cada firma ampara un solo guardado, sea de una nota o de todas
+        if ($firma->fechaUso !== null) {
+            return $this->returnEstatus('Esta firma ya se usó para guardar; vuelve a firmar con tu llave de acceso.', 403, null);
+        }
 
         // Solo renglones de este grupo
         $validos = DB::table('calificaciones')
@@ -203,7 +208,16 @@ class CapturaCalificacionesController extends Controller
         $columna = $this->columna($p, $k);
         $finales = 0;
 
-        DB::transaction(function () use ($request, $g, $columna, $p, $k, &$finales) {
+        $usado = DB::transaction(function () use ($request, $g, $columna, $p, $k, $firma, &$finales) {
+            // Se marca dentro de la transacción y solo si sigue sin usar: dos envíos simultáneos no pasan los dos
+            $marcado = DB::table('bitacoraFirmaCalificaciones')
+                ->where('idFirma', $firma->idFirma)
+                ->whereNull('fechaUso')
+                ->update(['fechaUso' => Carbon::now(self::ZONA)->format('Y-m-d H:i:s')]);
+            if ($marcado !== 1) {
+                return false;
+            }
+
             foreach ($request->calificaciones as $c) {
                 $valor = ($c['valor'] === null || $c['valor'] === '') ? null : round((float) $c['valor'], 1);
                 DB::table('calificaciones')
@@ -217,7 +231,11 @@ class CapturaCalificacionesController extends Controller
             if ($p > 0 && $k === $p) {
                 $finales = $this->recalcularFinales((int) $g->grupoSec, $p);
             }
+            return true;
         });
+        if (!$usado) {
+            return $this->returnEstatus('Esta firma ya se usó para guardar; vuelve a firmar con tu llave de acceso.', 403, null);
+        }
 
         return $this->returnData('guardado', [
             'grupoSec' => (int) $g->grupoSec,
