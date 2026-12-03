@@ -16,7 +16,7 @@ class ReincorporacionRegistroController extends Controller
     {
         $validator = Validator::make($request->all(), [
             'uid' => 'required|integer|min:1|max:2147483647',
-            'idNivel' => 'required|integer|min:1|max:2147483647',am
+            'idNivel' => 'required|integer|min:1|max:2147483647',
             'idCarrera' => 'required|integer|min:1|max:2147483647',
             'semestre' => 'required|integer|min:1|max:2147483647',
             'grupo' => 'required|string|max:8',
