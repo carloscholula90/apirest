@@ -20,6 +20,9 @@ chdir($base);
 require $base.'/vendor/autoload.php';
 $app = require $base.'/bootstrap/app.php';
 $kernel = $app->make(Illuminate\Contracts\Http\Kernel::class);
+// Como public/index.php: la petición se registra antes de arrancar, porque AppServiceProvider usa request()
+$req = Illuminate\Http\Request::capture();
+$app->instance('request', $req);
 $kernel->bootstrap();
 
 $local = ['driver' => 'sqlite', 'database' => $datos, 'prefix' => '', 'foreign_key_constraints' => false];
@@ -58,7 +61,6 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'OPTIONS') {
 // los encabezados antes de que la respuesta regrese aquí
 header('Access-Control-Allow-Origin: *');
 
-$req = Illuminate\Http\Request::capture();
 $res = $kernel->handle($req);
 $res->headers->set('Access-Control-Allow-Origin', '*');
 

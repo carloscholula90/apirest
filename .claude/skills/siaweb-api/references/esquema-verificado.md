@@ -1,6 +1,6 @@
 # Esquema verificado en siaweb_pruebas
 
-Comprobado el 4 y 7 de noviembre de 2026 con `SHOW COLUMNS`. Vuelve a verificar si algo no cuadra.
+Columnas reales de `siaweb_pruebas`, comprobadas el 4 y 7 de noviembre de 2026 con `SHOW COLUMNS`. Vuelve a verificar si algo no cuadra.
 
 ## grupos
 Un renglón por asignatura y grupo. PK `grupoSec`.

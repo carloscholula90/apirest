@@ -1,6 +1,6 @@
 ---
 name: siaweb-secciones
-description: Cómo crear o rediseñar pantallas de SIAWEB en /secciones (archivos PHP que incluye el layout, con jQuery, Bootstrap 5 y llamadas a apirest) siguiendo el sistema de diseño SIAWEB, y cómo probarlas antes de subirlas. Úsalo siempre que el usuario pida una pantalla, sección, prototipo o rediseño de siaweb.com.mx/secciones/..., quiera "conectar la pantalla a las APIs", ajustar su prototipo "a ese tipo de front" o te pase un archivo de /secciones, aunque no diga "front".
+description: Reglas, diseño y plantilla para construir, rediseñar o revisar pantallas de SIAWEB en /secciones (archivos PHP que incluye el layout, con jQuery, Bootstrap 5 y llamadas a apirest) con el sistema de diseño SIAWEB, y cómo probarlas antes de subirlas. Úsalo siempre que el usuario pida una pantalla, sección, aplicación nueva, prototipo o rediseño de siaweb.com.mx/secciones/..., quiera "conectar la pantalla a las APIs", revisar si una pantalla cumple el diseño, ajustar su prototipo "a ese tipo de front" o te pase un archivo de /secciones, aunque no diga "front".
 ---
 
 # Pantallas de /secciones (SIAWEB)
@@ -8,6 +8,16 @@ description: Cómo crear o rediseñar pantallas de SIAWEB en /secciones (archivo
 Cada pantalla de `https://siaweb.com.mx/secciones/<nombre>` es **un fragmento PHP** (`<nombre>.php`) que el layout de SIAWEB incluye. El layout ya pone menú lateral, barra superior, sesión, jQuery, Bootstrap 5 (bundle con `bootstrap.Modal`), Bootstrap Icons (`bi bi-...`) y la fuente Titillium Web. El usuario sube un solo archivo, así que la pantalla debe ser autosuficiente.
 
 Ejemplo completo y probado: `frontend/oferta-asignaturas/oferta-asignaturas.php`. Léelo antes de escribir una pantalla nueva y copia su estructura.
+
+## Reglas y diseño (obligatorio)
+
+Antes de construir o revisar una pantalla, lee `references/reglas-y-diseno-frontend.md`:
+
+- **Parte 1, Diseño:** arquitectura, orden del archivo, prefijo, distribución, paleta clara y oscura, tipografía, espacios, catálogo de componentes y modal.
+- **Parte 2, Reglas F1–F37:** toda pantalla nueva las cumple. Si una no se puede cumplir, dilo en la entrega con el número de regla y el motivo.
+- **Parte 3, Plantilla:** pantalla completa con prefijo `ejm` para copiar y adaptar.
+
+Al revisar una pantalla existente, reporta cada incumplimiento con su número de regla (por ejemplo, "F19: elimina sin confirmar"). Para detalles visuales que no estén ahí, consulta `references/sistema-de-diseno-siaweb.md` y `references/checklist-consistencia-modales.md`. La API que consume sigue las reglas B1–B35 de la skill `siaweb-api`.
 
 ## Estructura del archivo
 
@@ -41,7 +51,7 @@ Respeta este orden, que es el de las páginas reales:
 
 ## Sistema de diseño
 
-La guía completa está en `C:\Users\hdzpi\Downloads\sistema-de-diseno-siaweb.md` y su checklist en `checklist-consistencia-modales.md`, en la misma carpeta. Léelos si vas a diseñar algo que no esté en el ejemplo. Lo esencial:
+El detalle está en `references/reglas-y-diseno-frontend.md`; el documento original, en `references/sistema-de-diseno-siaweb.md` y su checklist en `references/checklist-consistencia-modales.md`. Lo esencial:
 
 - **Color:** tokens del sistema como variables CSS bajo el prefijo de la pantalla, con su variante en `.dark` (Hope UI pone `.dark` en el body). El verde `--accent` es el único color de controles activos; nunca azul. Lo destructivo usa rojo `--danger`.
 - **Filtros:** cada uno con etiqueta visible (mayúscula inicial, sin dos puntos), en cascada y sin IDs crudos.
@@ -63,7 +73,9 @@ Dos defectos reales aparecieron al probar; evítalos desde el inicio:
 
 ## Probar antes de entregar
 
-Usa los scripts de `scripts/prueba/`; ver `scripts/prueba/LEEME.md` para los pasos. Resumen:
+La forma más rápida es `entorno-local/` del repositorio (ver `entorno-local/LEEME.md`): sirve la pantalla en `http://127.0.0.1:8001/secciones/<nombre>` con la API del repositorio en el puerto 8000 y una copia SQLite de `siaweb_pruebas`.
+
+Si necesitas datos sembrados a la medida, usa los scripts de `scripts/prueba/`; ver `scripts/prueba/LEEME.md` para los pasos. Resumen:
 
 1. Siembra una base SQLite desechable (`sembrar.php`, ajústalo a las tablas de tu pantalla) para no escribir en `siaweb_pruebas`.
 2. Agrega temporalmente a `.claude/launch.json` dos servidores: la API (`router-api.php`, puerto 8000) y el layout simulado (`router-pagina.php`, puerto 8001). Inícialos con `preview_start`.

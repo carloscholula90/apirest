@@ -1,63 +1,234 @@
-# Guía de frontend — pantallas de /secciones (SIAWEB)
+# Frontend SIAWEB — reglas y diseño
 
-Cómo está armado el front de SIAWEB y cómo crear una pantalla nueva siguiendo el mismo diseño. La guía del backend está en [guia-backend.md](guia-backend.md).
+Cómo se diseña una pantalla de SIAWEB y qué reglas debe cumplir. Aplica a toda pantalla nueva de `siaweb.com.mx/secciones/<nombre>`. La API está en [guia-backend.md](guia-backend.md); instalación, pruebas y entrega, en [operacion.md](operacion.md).
 
-## 1. Panorama
+---
 
-Cada pantalla de `https://siaweb.com.mx/secciones/<nombre>` es **un solo archivo PHP** (`<nombre>.php`) que el layout del sitio incluye dentro de la página.
+## Parte 1. Diseño
 
-**El layout ya trae** (no lo repitas en tu archivo):
+### 1.1 Arquitectura
 
-- `<html>`, `<head>`, menú lateral, barra superior y sesión del usuario (`validar.php`).
-- jQuery, Bootstrap 5 (con `bootstrap.Modal`), Bootstrap Icons (`bi bi-...`) y la fuente Titillium Web.
-- La plantilla Hope UI 2.0, que pone la clase `.dark` en el `body` en modo oscuro.
-
-**Tu archivo trae:**
-
-- Los catálogos que no cambian, leídos con cURL desde PHP.
-- El HTML de la pantalla, desde `<body>`.
-- Sus estilos en un `<style>` y su JavaScript en un `<script>`, todo dentro del mismo archivo.
-
-Así se sube **un solo archivo** al servidor.
+Cada pantalla es **un solo archivo PHP** que el layout del sitio incluye dentro de la página.
 
 ```
 siaweb.com.mx/secciones/<nombre>
- ├─ layout del sitio (menú, sesión, jQuery, Bootstrap, Hope UI)
+ ├─ Layout del sitio: <html>, <head>, menú, barra superior, sesión,
+ │  jQuery, Bootstrap 5, Bootstrap Icons, Hope UI 2.0, fuente Titillium Web
  └─ include <nombre>.php
-      ├─ PHP: includes + $apiUrl + catálogos (cURL)
-      ├─ <style>   tokens y componentes bajo .<prefijo>
+      ├─ PHP       includes del sitio, $apiUrl, catálogos fijos con cURL
+      ├─ <style>   tokens y componentes bajo el prefijo de la pantalla
       ├─ HTML      filtros, tabla, detalle, modales
-      └─ <script>  estado, api() con $.ajax, pintado, eventos
-                      │
-                      ▼
-               apirest  (https://api.pruebas.siaweb.com.mx/api)
+      └─ <script>  estado, api() con $.ajax, pintado y eventos
+                        │ JSON
+                        ▼
+                  apirest  (https://api.pruebas.siaweb.com.mx/api)
 ```
 
-Las pantallas viven en este repositorio en `frontend/<nombre>/<nombre>.php`. **Ejemplo de referencia completo y probado:** `frontend/oferta-asignaturas/oferta-asignaturas.php`. Léelo antes de empezar una pantalla nueva.
+| Capa | Hace |
+|---|---|
+| PHP | Lee la sesión y los catálogos que no cambian (niveles, carreras) |
+| HTML | Estructura fija de la pantalla y sus modales |
+| CSS | Aplica el sistema de diseño bajo el prefijo de la pantalla |
+| JS | Guarda el estado, llama a la API, pinta y responde a eventos |
 
-## 2. Estructura del archivo
+### 1.2 Orden del archivo
 
-El orden es siempre el mismo:
+1. Includes del sitio, tal cual:
+   ```php
+   <?php
+   // Llamar al CRUD/UTILS
+   include 'crud/utils.php';
+   // Llamar al CRUD/GET
+   include 'crud/get.php';
+   ```
+2. `$apiUrl`, en una sola variable que se puede cambiar por entorno:
+   ```php
+   $apiUrl = rtrim(getenv('SIAWEB_API_URL') ?: 'https://api.pruebas.siaweb.com.mx/api', '/');
+   ```
+3. Catálogos fijos con cURL; si la API falla, regresan `[]`.
+4. `<body>` y, si la pantalla tiene reporte, el botón Excel del sitio (`.list_btn_header`, `.button_reporte`, `<template id="excel">`, `reporte2()`).
+5. `<style>`.
+6. HTML de la pantalla y de sus modales.
+7. `<script>` al final, dentro de una función autoejecutable.
 
-1. **Includes del sistema**, tal cual están en las páginas reales.
-2. **`$apiUrl`**: la dirección de apirest en una sola variable, que se puede cambiar con la variable de entorno `SIAWEB_API_URL` para probar en local.
-3. **Catálogos fijos con cURL** (niveles, carreras, formatos…). Si la API falla, la función regresa `[]` para que la página cargue aunque falte un catálogo.
-4. **`<body>`** y, si la pantalla tiene reporte, el botón Excel del sitio (`.list_btn_header`, `.button_reporte`, `<template id="excel">` con `reporte2()` y `js/crud/utils.js`).
-5. **`<style>`** con todo bajo un prefijo propio.
-6. **HTML** de la pantalla y de sus modales.
-7. **`<script>`** al final, dentro de una función autoejecutable.
+### 1.3 Prefijo
 
-### Prefijo
+Cada pantalla tiene un prefijo corto (`ofa` = Oferta de asignaturas, `cca` = Captura de calificaciones) que llevan:
 
-Elige un prefijo corto para la pantalla (por ejemplo `ofa` en Oferta de asignaturas) y úsalo en:
+- Las clases: `.ofa`, `.ofa-tabla`, `.ofa-modal`.
+- Los ids: `#ofa-nivel`, `#ofa-alerta-general`.
+- Las variables CSS: `--ofa-accent`, `--ofa-surface`.
 
-- **Clases CSS:** `.ofa`, `.ofa-tabla`, `.ofa-modal`… Así tus estilos no tocan otras secciones.
-- **Ids:** `#ofa-nivel`, `#ofa-alerta-general`… El layout puede tener ids genéricos como `#nivel`.
-- **Variables CSS:** `--ofa-accent`, `--ofa-surface`…
+Así los estilos de una pantalla no tocan a otras ni chocan con ids del layout (como `#nivel`).
 
-## 3. Plantilla de pantalla
+### 1.4 Distribución de la pantalla
 
-Copia esto a `frontend/<nombre>/<nombre>.php`, cambia el prefijo `ejm` por el tuyo y ajusta las rutas de la API.
+```
+┌──────────────────────────────────────────────────────────┐
+│ Filtros en cascada (con etiqueta)            [+ Nuevo]   │
+├──────────────────────────────────────────────────────────┤
+│ Alerta general (solo si hay error)                       │
+├──────────────────────────────────────────────────────────┤
+│ Tarjeta                                                  │
+│  ENCABEZADOS EN MAYÚSCULAS GRISES                        │
+│  ○ fila           dato    dato     tag       ⋮           │
+│  ● fila activa (fondo verde suave)           ⋮           │
+├──────────────────────────────────────────────────────────┤
+│ Pestañas de detalle sobre la fila seleccionada (opcional)│
+└──────────────────────────────────────────────────────────┘
+```
+
+### 1.5 Color
+
+Se declaran como variables con el prefijo de la pantalla, con su valor oscuro bajo `.dark` (Hope UI pone `.dark` en el `body`).
+
+| Token | Claro | Oscuro | Uso |
+|---|---|---|---|
+| `surface` | `#ffffff` | `#1c211e` | Tarjetas, modales, inputs |
+| `muted` | `#edf1ed` | `#252b27` | Encabezados de tabla, fondos secundarios, separadores |
+| `border` | `#dfe5df` | `#343c36` | Bordes de inputs, tarjetas |
+| `text` | `#1b221c` | `#e8ece8` | Texto principal |
+| `text-muted` | `#5c665d` | `#9aa79c` | Etiquetas, texto secundario |
+| `text-faint` | `#8d968e` | `#6c766d` | Placeholders, íconos decorativos |
+| `accent` | `#1c7a3d` | `#3fbf70` | Verde de marca: controles activos, botón primario |
+| `accent-strong` | `#146130` | `#57d184` | Texto verde sobre fondo suave |
+| `accent-soft` | `#e2f4e9` | `#1c3226` | Fila seleccionada, cajas de información, tags buenos |
+| `bad-bg` / `bad-text` | `#fbe7e4` / `#a23b2e` | `#3a221d` / `#f0a08f` | Alertas, errores, tags malos |
+| `info-bg` / `info-text` | `#e2eef8` / `#2f6a95` | `#1c2b36` / `#8fc3eb` | Tags y cajas informativas neutras |
+| `danger` | `#c0392b` | `#c0392b` | Botón Eliminar |
+| `on-accent` | `#ffffff` | `#0f1a12` | Texto sobre verde |
+| `shadow` | `rgba(20,30,20,.10)` | `rgba(0,0,0,.45)` | Sombra de tarjetas, modales y menús |
+
+### 1.6 Tipografía
+
+La fuente es **Titillium Web**, que pone el layout; la pantalla no declara otra.
+
+| Elemento | Tamaño | Peso |
+|---|---|---|
+| Título de sección | 23px | 700 |
+| Título de modal o panel | 16px | 700 |
+| Etiqueta de campo | 13px | 600 |
+| Input y texto de tabla | 14px | 400–500 |
+| Texto de ayuda | 12px | 400 |
+| Encabezado de tabla | 11px | 700, mayúsculas, `letter-spacing: .03em` |
+| Tag | 11px | 700, mayúsculas, `letter-spacing: .03em` |
+
+### 1.7 Espacio, radios y sombra
+
+| Elemento | Radio | Otros |
+|---|---|---|
+| Tarjeta y modal | 14px | Sombra `0 10px 30px var(--shadow)`, borde 1px `border`, padding 18–22px |
+| Input, botón, alerta, caja de info, menú | 10px | Input con borde `1.5px`, padding `10px 12px` |
+| Tag, botón de ícono, botón de día | 999px (pastilla) | Botón de ícono de 32×32px |
+
+- Sin líneas marcadas bajo el encabezado del modal; el pie lleva una línea sutil (`border-top: 1px solid muted`).
+- Separación entre filas de tabla: `1px solid muted`. Nunca bordes gruesos ni negros.
+
+### 1.8 Componentes
+
+| Componente | Cómo es |
+|---|---|
+| **Filtro** | Etiqueta arriba (13px/600, mayúscula inicial, sin dos puntos) + `select`. Muestra descripciones, nunca ids. |
+| **Tabla** | Dentro de una tarjeta; encabezados en mayúsculas grises sobre `muted`; filas con separador sutil. Cada dato en su columna; el dato clave (importe) con más peso. |
+| **Estado vacío** | Centrado: título en negrita + texto de ayuda (ej. "Sin registros" / "Agrega el primero con Nuevo"). También para "Cargando…" y "Selecciona un grupo". |
+| **Alerta** | Fondo `bad-bg`, texto `bad-text`, ícono `bi-exclamation-circle`, radio 10px. |
+| **Tag** | Pastilla 11px en mayúsculas: `.bien` (verde suave), `.mal` (rojo suave), informativo (azul suave). |
+| **Caja de info** | Fondo `accent-soft`, texto `accent-strong`; para el dato clave de un modal o para explicar cómo se relacionan dos cifras. Variante roja para el resumen de Eliminar. |
+| **Dato de solo lectura** | Etiqueta pequeña en mayúsculas grises arriba y valor legible abajo. |
+| **Botón primario** | Fondo `accent`, texto `on-accent`. Uno por zona de acción. |
+| **Botón secundario** | Outline: fondo `surface`, borde `border`. |
+| **Botón peligro** | Fondo `danger`, texto blanco. Solo para Eliminar. |
+| **Botón de ícono** | Redondo 32×32, borde `border`; al pasar el mouse, borde y ícono verdes. Para acciones de fila. |
+| **Menú ⋮ de fila** | Flotante con `position: fixed`, radio 10px, sombra; reubicado para que no salga de la pantalla; opción Eliminar en rojo. |
+| **Selección compartida** | Radio por fila; la fila activa con fondo `accent-soft`. Las pestañas de detalle trabajan sobre esa fila. |
+| **Pestañas** | Texto 14px/600 gris; la activa en verde con línea inferior de 3px. |
+| **Segmentado** | Grupo de botones con una sola opción activa (fondo `accent-soft`). |
+| **Selector de días** | Botones pastilla Dom–Sáb con varias opciones activas a la vez. No se intercambia con el segmentado. |
+| **Campo de monto** | Input con borde `accent` y el `$` dentro del campo, no como placeholder. |
+| **Búsqueda en catálogo** | `input` + `datalist` con opciones reales de la base e ícono de lupa a la derecha. |
+
+### 1.9 Modal
+
+```
+┌────────────────────────────────────────────┐
+│ (ícono)  Título del modal               ✕  │  encabezado sin línea inferior
+│                                            │
+│  Etiqueta                                  │
+│  [ campo                               ]   │
+│  ┌ caja de info / alerta ──────────────┐   │
+│  └──────────────────────────────────────┘  │
+├────────────────────────────────────────────┤  línea sutil
+│                    [Cancelar] [✓ Guardar]  │  secundario + primario a la derecha
+└────────────────────────────────────────────┘
+```
+
+- Ícono en círculo de 34×34px, fondo `accent-soft` y color `accent-strong`; en Eliminar, fondo `bad-bg` e ícono `danger`.
+- Una sola X de cierre, en el encabezado.
+- Se mueve al `body` con `appendTo('body')` para que el layout no lo recorte.
+
+---
+
+## Parte 2. Reglas
+
+Obligatorias en toda pantalla nueva. Si una no se puede cumplir, se explica en la entrega por qué.
+
+### Estructura
+
+- **F1.** La pantalla es un solo archivo `<nombre>.php`, con el orden de la sección 1.2.
+- **F2.** No lleva `<html>`, `<head>`, menú, ni otra copia de jQuery, Bootstrap o fuentes: los pone el layout.
+- **F3.** Estilos en un `<style>` y JavaScript en un `<script>` dentro del mismo archivo; el JS dentro de una función autoejecutable con `'use strict'`.
+- **F4.** Toda clase, id y variable CSS lleva el prefijo de la pantalla.
+- **F5.** La dirección de la API está solo en `$apiUrl`; nunca escrita en otro lugar.
+- **F6.** Si la pantalla reemplaza una existente que tiene botón Excel (`reporte2()`), se conserva igual.
+
+### Diseño visual
+
+- **F7.** El verde (`accent`) es el único color de controles activos: botones primarios, checkboxes, radios, pestañas, foco. Nada azul en controles.
+- **F8.** Lo destructivo usa rojo (`danger`), nunca el verde de Guardar.
+- **F9.** Todo color sale de los tokens y tiene su valor oscuro bajo `.dark`. No hay colores escritos sueltos en un componente.
+- **F10.** Una acción primaria y una secundaria outline, alineadas a la derecha. Nunca botones de ancho completo centrados.
+- **F11.** Las etiquetas de campo llevan mayúscula inicial y no llevan dos puntos, iguales en toda la pantalla.
+- **F12.** Los datos que vienen de la base se muestran en MAYÚSCULAS (carrera, asignatura, grupo, persona). Etiquetas, botones y mensajes, en redacción normal.
+- **F13.** Las acciones de fila son botones de ícono o un menú ⋮; nunca links de texto sueltos.
+- **F14.** Cada dato va en su propia columna; nunca varios concatenados en una oración ("Folio: X - Importe: Y").
+- **F15.** La tabla no repite en columnas lo que ya dice un filtro.
+- **F16.** Los encabezados y tablas internas siguen la sección 1.7: sin bordes gruesos, radios grandes, sombra suave.
+
+### Interacción
+
+- **F17.** Los filtros van en cascada (nivel → periodo → carrera…) y cada uno tiene etiqueta visible. Un filtro dependiente se limpia y deshabilita mientras falta el anterior.
+- **F18.** Editar usa el mismo modal que Nuevo: mismos campos, llega precargado y cambia el título ("Nuevo X" / "Editar X").
+- **F19.** Eliminar siempre pide confirmación en un modal que dice qué se elimina y qué más se pierde. Nunca se borra con un clic.
+- **F20.** Los errores se muestran dentro de la pantalla con el componente de alerta, junto a donde ocurrieron (en el modal si fue en el modal). Nunca `alert()`, `confirm()` ni texto rojo suelto.
+- **F21.** Si el formulario está integrado en la página (no en modal), el éxito se indica con "✓ Guardado" junto al botón.
+- **F22.** Si una acción aplica una regla no evidente (borrado en cascada, registro compartido entre pestañas), el control la comunica; no sugiere más libertad de la que la API permite.
+- **F23.** Cuando hay pestañas de detalle, se selecciona un registro una vez (radio por fila) y todas las pestañas trabajan sobre él.
+- **F24.** Todo estado vacío, de carga o de espera usa el componente de estado vacío con título y texto de ayuda.
+- **F25.** El botón que dispara una petición se deshabilita hasta que la petición termina.
+
+### Datos y API
+
+- **F26.** Los catálogos que no cambian mientras se usa la pantalla se leen con cURL en PHP y pasan a JS con `json_encode($datos, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT)`.
+- **F27.** Todo lo demás pasa por una sola función `api(metodo, ruta, datos)` que manda JSON y convierte los errores de apirest (`{message, error, status}`) en un mensaje legible.
+- **F28.** Los ids van en la ruta, cada parte con `encodeURIComponent`, igual que los define la API.
+- **F29.** Las descripciones que vienen de la API se limpian con `trim` (las de `nivel` y `turno` traen `\r`).
+- **F30.** Un `404` de una lista se trata como lista vacía (algunos recursos viejos lo responden así).
+- **F31.** Si falta un endpoint, se crea en la API; no se rodea desde el front.
+- **F32.** El usuario que inició sesión se lee en PHP de `$_SESSION['id']`. Si decide algo sensible, la API lo verifica (regla B34 del backend).
+
+### Estado y robustez
+
+- **F33.** Todo texto de la API se escapa (`escapar()`) antes de insertarlo como HTML.
+- **F34.** Cada valor que el usuario captura se guarda en el estado de JS en el evento `input`, no solo al guardar: la pantalla se repinta al cambiar de pestaña o filtro.
+- **F35.** Una respuesta asíncrona se valida contra el registro que la pidió, no contra lo que se ve en pantalla; un contador de petición descarta respuestas viejas cuando el usuario cambia rápido de selección.
+- **F36.** Repintar la tabla no repinta el detalle si la selección no cambió.
+- **F37.** Si un catálogo llega vacío, la pantalla sigue funcionando y dice qué falta.
+
+---
+
+## Parte 3. Plantilla
+
+Pantalla completa que cumple las reglas. Copia a `frontend/<nombre>/<nombre>.php`, cambia el prefijo `ejm` por el tuyo y ajusta las rutas de la API (`/ejemplos` es el recurso de ejemplo de la guía de backend).
 
 ```php
 <?php
@@ -91,6 +262,7 @@ function ejmCatalogo($endpoint, $clave)
     return $json[$clave] ?? [];
 }
 
+// Catálogo fijo (F26); el filtro manda ?idNivel= a la API en cargar()
 $niveles = ejmCatalogo($apiUrl . '/niveles', 'niveles');
 $jsonOpciones = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT;
 ?>
@@ -179,6 +351,16 @@ $jsonOpciones = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_
             <label class="ejm-label" for="ejm-descripcion">Descripción</label>
             <input class="form-control" id="ejm-descripcion" type="text" maxlength="255">
           </div>
+          <div class="row g-3">
+            <div class="col-6">
+              <label class="ejm-label" for="ejm-inicio">Fecha de inicio</label>
+              <input class="form-control" id="ejm-inicio" type="date">
+            </div>
+            <div class="col-6">
+              <label class="ejm-label" for="ejm-fin">Fecha de fin</label>
+              <input class="form-control" id="ejm-fin" type="date">
+            </div>
+          </div>
           <div class="ejm-error"></div>
         </div>
         <div class="modal-footer">
@@ -266,7 +448,8 @@ $jsonOpciones = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_
 
     function cargar() {
       $('#ejm-filas').html('<tr><td colspan="3">' + vacio('Cargando…') + '</td></tr>');
-      api('GET', '/ejemplos').done(function (r) {
+      var nivel = $('#ejm-nivel').val();
+      api('GET', '/ejemplos' + (nivel ? '?idNivel=' + encodeURIComponent(nivel) : '')).done(function (r) {
         estado.filas = r.ejemplos || [];
         pintar();
       }).fail(function (mensaje) {
@@ -295,6 +478,8 @@ $jsonOpciones = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_
       estado.editando = fila;
       $('#ejm-form-titulo').text(fila ? 'Editar registro' : 'Nuevo registro');
       $('#ejm-descripcion').val(fila ? fila.descripcion : '');
+      $('#ejm-inicio').val(fila ? String(fila.fechaInicio).slice(0, 10) : '');
+      $('#ejm-fin').val(fila ? String(fila.fechaFin).slice(0, 10) : '');
       $('#ejm-form .ejm-error').empty();
       modalForm.show();
     }
@@ -309,12 +494,19 @@ $jsonOpciones = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_
     $('#ejm-form').on('submit', function (e) {
       e.preventDefault();
       var $error = $(this).find('.ejm-error');
-      var descripcion = $.trim($('#ejm-descripcion').val());
-      if (!descripcion) return $error.html(alerta('Escribe la descripción.'));
+      var datos = {
+        descripcion: $.trim($('#ejm-descripcion').val()),
+        fechaInicio: $('#ejm-inicio').val(),
+        fechaFin: $('#ejm-fin').val()
+      };
+      // El front ayuda con lo obvio; la API valida todo (B15)
+      if (!datos.descripcion) return $error.html(alerta('Escribe la descripción.'));
+      if (!datos.fechaInicio || !datos.fechaFin) return $error.html(alerta('Captura las dos fechas.'));
+      if (datos.fechaFin <= datos.fechaInicio) return $error.html(alerta('La fecha de fin debe ser posterior a la de inicio.'));
 
       var peticion = estado.editando
-        ? api('PUT', '/ejemplos/' + encodeURIComponent(estado.editando.idEjemplo), { descripcion: descripcion })
-        : api('POST', '/ejemplos/create', { descripcion: descripcion });
+        ? api('PUT', '/ejemplos/' + encodeURIComponent(estado.editando.idEjemplo), datos)
+        : api('POST', '/ejemplos/create', datos);
 
       var $boton = $(this).find('[type=submit]').prop('disabled', true);
       peticion.done(function () {
@@ -349,98 +541,9 @@ $jsonOpciones = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_
       });
     });
 
+    $('#ejm-nivel').on('change', cargar);
     cargar();
   })();
   </script>
 </body>
-```
-
-## 4. Sistema de diseño
-
-La guía completa está en `C:\Users\hdzpi\Downloads\sistema-de-diseno-siaweb.md` y su checklist de modales en `checklist-consistencia-modales.md`, en la misma carpeta. Lo esencial:
-
-### Color
-
-| Token | Claro | Oscuro | Uso |
-|---|---|---|---|
-| `surface` | `#ffffff` | `#1c211e` | Tarjetas, modales, inputs |
-| `muted` | `#edf1ed` | `#252b27` | Encabezados de tabla, fondos secundarios |
-| `border` | `#dfe5df` | `#343c36` | Bordes |
-| `text` / `text-muted` | `#1b221c` / `#5c665d` | `#e8ece8` / `#9aa79c` | Texto principal y secundario |
-| `accent` | `#1c7a3d` | `#3fbf70` | **Único** color de controles activos y botones primarios |
-| `accent-soft` | `#e2f4e9` | `#1c3226` | Fila seleccionada, cajas de información |
-| `bad-bg` / `bad-text` | `#fbe7e4` / `#a23b2e` | `#3a221d` / `#f0a08f` | Alertas y errores |
-| `danger` | `#c0392b` | `#c0392b` | Botón Eliminar |
-
-- Nada azul en controles: el verde de marca es el único color activo.
-- Lo destructivo siempre en rojo, distinto del verde de Guardar.
-
-### Componentes y reglas
-
-- **Filtros:** cada uno con etiqueta visible (mayúscula inicial, sin dos puntos), en cascada (nivel → periodo → carrera…), mostrando descripciones y nunca IDs crudos.
-- **Tabla:** encabezados en mayúsculas grises, sin columnas que repitan lo que ya dice un filtro, y un estado vacío con título y texto de ayuda.
-- **Selección compartida:** cuando hay pestañas de detalle (acta, horario…), un radio por fila y la fila activa resaltada; todas las pestañas trabajan sobre esa selección.
-- **Acciones por fila:** botones de ícono o un menú ⋮ propio (posición fija, que no se salga de la pantalla) con Editar y Eliminar.
-- **Modales:** ícono circular + título, una sola X, botón secundario outline y uno primario a la derecha. Se mueven al `body` con `appendTo('body')`.
-- **Editar reutiliza el modal de Nuevo:** mismos campos; solo cambian el título y que llega precargado.
-- **Eliminar siempre confirma** en un modal que explica qué se pierde.
-- **Errores** dentro de la pantalla con el componente de alerta, nunca con `alert()`.
-- **Formulario integrado en la página:** el éxito se indica con "✓ Guardado" junto al botón.
-- **Datos de ejemplo:** en MAYÚSCULAS cuando representan datos de la base.
-
-## 5. Consumo de la API
-
-- **Catálogos que no cambian** (niveles, carreras, formatos): con cURL en PHP al cargar la página, pasados a JS con `json_encode($datos, $jsonOpciones)`.
-- **Todo lo demás:** con la función `api(metodo, ruta, datos)`, que manda JSON y convierte los errores de apirest (`{message, error, status}`) en un mensaje legible.
-- Arma las rutas como las define el backend: los ids en la ruta y cada parte con `encodeURIComponent`.
-- **Particularidades conocidas de apirest:**
-  - `GET /periodos/{idNivel}` responde con la clave `$periodos`.
-  - Las descripciones de `nivel` y `turno` traen `\r` al final: usa `trim`.
-  - Algunos recursos viejos responden 404 cuando la lista está vacía: trátalo como lista vacía.
-- **Si falta un endpoint**, créalo en apirest (ver guía de backend) en lugar de rodearlo desde el front. Si no se puede en ese momento, diseña la llamada con la forma de rutas de apirest y anota la ruta exacta que falta.
-- **Antes de entregar**, comprueba con `curl` qué rutas tiene hoy `api.pruebas.siaweb.com.mx`, porque suele tener una versión distinta a la del repositorio. Contra ese servidor solo haz GET.
-
-## 6. Estado y robustez
-
-Defectos reales que ya aparecieron al probar; evítalos desde el inicio:
-
-- **Guarda en el estado de JS cada valor capturado** (en el evento `input`), no solo al guardar. La pantalla se repinta al cambiar de pestaña o filtrar, y lo capturado se perdía.
-- **Las respuestas asíncronas no deben depender de lo que se ve en pantalla.** Valida contra el registro que se cargó y usa un contador de petición para descartar respuestas viejas cuando el usuario cambia rápido de selección.
-- **Repintar la tabla no debe repintar el detalle** si la selección no cambió.
-- **Escapa todo texto que venga de la API** antes de insertarlo como HTML (`escapar()`).
-- Si un catálogo llega vacío, la pantalla debe seguir funcionando y decir qué falta.
-
-## 7. Probar
-
-### Ambiente local (recomendado)
-
-`entorno-local/` sirve las pantallas con el código de apirest de este repositorio y una copia SQLite de `siaweb_pruebas`. Lo que guardes ahí no llega a ningún servidor.
-
-1. Doble clic en `entorno-local/iniciar.bat`.
-2. Abre `http://127.0.0.1:8001/secciones/<nombre>`. La API queda en `http://127.0.0.1:8000/api`.
-3. Si tu pantalla usa tablas nuevas, agrégalas a `$tablas` en `entorno-local/copiar-datos.php` y corre `actualizar-datos.bat`.
-4. Cada petición queda en `entorno-local/datos/peticiones.log`, útil para ver qué hizo la pantalla.
-
-### Qué revisar
-
-Filtros y cascada, búsqueda, selección, cada pestaña, validaciones (incluidas las que rechaza la API), guardar, editar, eliminar con confirmación, estados vacíos y modo oscuro.
-
-### Limitaciones del ambiente local
-
-El layout es simulado: no hay menú, sesión, Hope UI ni `crud/utils.php` reales, y el botón Excel no funciona. Esas partes se revisan en el servidor de pruebas.
-
-## 8. Entregar
-
-- El archivo final queda en `frontend/<nombre>/<nombre>.php` y se sube a `/secciones/` del sitio.
-- Acompáñalo con:
-  - Las rutas de la API que usa y cuáles faltan en `api.pruebas`.
-  - Los ids o comportamientos que cambiaron respecto a la versión anterior, si reemplaza una pantalla existente.
-  - Lo que no se pudo probar (layout real, Excel, sesión).
-
-### Prototipos
-
-Para validar un diseño con usuarios antes de conectarlo, `frontend/esquema-pago/` tiene una versión en HTML con una API simulada (`js/esquema-pago-demo.js`, se activa con `?demo=1`). `generar-secciones.php` convierte esas pantallas al formato de `/secciones`:
-
-```bash
-C:/xampp/php/php.exe frontend/esquema-pago/generar-secciones.php
 ```

@@ -12,13 +12,14 @@ if (session_status() === PHP_SESSION_NONE) {
 }
 
 /*
- * ID de quien inició sesión. Se busca en las claves de sesión más comunes del layout.
+ * ID de quien inició sesión. El layout de SIAWEB lo guarda en $_SESSION['id'] (confirmado en pruebas el 02/12/2026);
+ * las otras claves quedan como respaldo.
  * Solo en el entorno local (SIAWEB_ENTORNO_LOCAL=1, lo pone entorno-local/router-pagina.php) se acepta ?uid=
  * para probar como un profesor. No depende de SIAWEB_API_URL porque esa también se usa en servidores reales.
  */
 function ccaUidSesion()
 {
-    foreach (['uid', 'UID', 'idUsuario', 'usuario_uid', 'id_usuario'] as $clave) {
+    foreach (['id', 'uid', 'UID', 'idUsuario', 'usuario_uid', 'id_usuario'] as $clave) {
         if (isset($_SESSION[$clave]) && ctype_digit((string) $_SESSION[$clave])) {
             return (int) $_SESSION[$clave];
         }

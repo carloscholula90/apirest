@@ -1,11 +1,21 @@
 ---
 name: siaweb-api
-description: Cómo crear, corregir, probar y preparar para subir APIs de apirest (Laravel) de SIAWEB. Úsalo siempre que haya que tocar controladores, modelos o rutas de apirest, crear un endpoint nuevo, revisar por qué una ruta falla, validar contra la base siaweb_pruebas o armar la lista de archivos para subir a api.pruebas.siaweb.com.mx, aunque el usuario solo diga "crea la API", "valida las APIs faltantes" o "qué subo al servidor".
+description: Reglas, diseño y plantillas para construir, corregir, revisar, probar y preparar para subir APIs de apirest (Laravel) de SIAWEB. Úsalo siempre que haya que tocar controladores, modelos o rutas de apirest, crear un endpoint o el backend de una aplicación nueva, revisar por qué una ruta falla o si cumple las reglas, validar contra la base siaweb_pruebas o armar la lista de archivos para subir a api.pruebas.siaweb.com.mx, aunque el usuario solo diga "crea la API", "valida las APIs faltantes" o "qué subo al servidor".
 ---
 
 # APIs de apirest (SIAWEB)
 
 apirest es el backend Laravel de SIAWEB. Las pantallas de `/secciones` lo consumen por HTTP. Este skill resume convenciones del proyecto y trampas ya comprobadas, para no repetir errores que costaron tiempo.
+
+## Reglas y diseño (obligatorio)
+
+Antes de construir o revisar una API, lee `references/reglas-y-diseno-backend.md`:
+
+- **Parte 1, Diseño:** capas, organización por módulos, forma de rutas y respuestas, flujo de un controlador y manejo de datos.
+- **Parte 2, Reglas B1–B35:** todo código nuevo las cumple. Si una no se puede cumplir, dilo en la entrega con el número de regla y el motivo.
+- **Parte 3, Plantillas:** modelo, rutas, controlador CRUD, llave compuesta y transacción, con el recurso de ejemplo `ejemplos`. Están probadas con phpunit.
+
+Al revisar código existente, reporta cada incumplimiento con su número de regla (por ejemplo, "B11: responde 404 con la lista vacía"). La pantalla que consume la API sigue las reglas F1–F37 de la skill `siaweb-secciones`.
 
 ## Antes de escribir código: verifica el esquema real
 
