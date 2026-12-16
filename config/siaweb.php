@@ -17,4 +17,11 @@ return [
      * en el log en lugar de mandar a producción ligas del servidor de pruebas.
      */
     'reportes_url' => env('SIAWEB_REPORTES_URL') ? rtrim(env('SIAWEB_REPORTES_URL'), '/').'/' : null,
+
+    /*
+     * Carpeta del sitio con las imágenes de los logotipos del acta (grupos.logoSep) que no se han subido al
+     * catálogo de la API. El acta y el pase de lista las leen de aquí, igual que la pantalla de oferta.
+     * Las imágenes son las mismas en pruebas y producción, por eso tiene valor por omisión.
+     */
+    'logos_url' => env('SIAWEB_LOGOS_URL', 'https://siaweb.com.mx/secciones/img/logos/'),
 ];

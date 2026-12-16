@@ -7,7 +7,7 @@ Guías para crear aplicaciones nuevas de SIAWEB con el mismo diseño de backend 
 | # | Documento | Para qué |
 |---|---|---|
 | 1 | [guia-backend.md](guia-backend.md) | **Reglas y diseño del backend:** arquitectura, forma de rutas y respuestas, flujo del controlador, reglas B1–B35 y plantillas de modelo, rutas y controlador. |
-| 2 | [guia-frontend.md](guia-frontend.md) | **Reglas y diseño del frontend:** arquitectura de la pantalla, colores, tipografía, espacios, componentes, modal, reglas F1–F37 y plantilla completa. |
+| 2 | [guia-frontend.md](guia-frontend.md) | **Reglas y diseño del frontend:** arquitectura de la pantalla, colores, tipografía, espacios, componentes, modal, reglas F1–F38 y plantilla completa. |
 | 3 | [sistema-de-diseno-siaweb.md](sistema-de-diseno-siaweb.md) | Documento original del sistema de diseño (la guía de frontend ya trae lo esencial). |
 | 4 | [checklist-consistencia-modales.md](checklist-consistencia-modales.md) | Inconsistencias encontradas en pantallas actuales y checklist para revisar cada modal. |
 | 5 | [esquema-verificado.md](esquema-verificado.md) | Columnas reales de las tablas ya comprobadas en `siaweb_pruebas`. |

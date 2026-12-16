@@ -268,6 +268,10 @@ Route::prefix('llavesacceso')->group(function () {
     require base_path('routes/escolar/llavesacceso.php');
 });
 
+Route::prefix('logotipos')->group(function () {
+    require base_path('routes/escolar/logotipos.php');
+});
+
 Route::prefix('medios')->group(function () {
     require base_path('routes/general/medios.php');
 });

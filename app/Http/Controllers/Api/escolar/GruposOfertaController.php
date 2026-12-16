@@ -55,7 +55,8 @@ class GruposOfertaController extends Controller
                 'g.fechaIni',
                 'g.horaIni',
                 'g.horaFin',
-                'g.idFormato'
+                'g.idFormato',
+                'g.logoSep'
             )
             ->selectSub(function ($query) {
                 $query->from('duracionSesion as ds')
@@ -223,8 +224,17 @@ class GruposOfertaController extends Controller
             return $this->returnEstatus('Error en la validacion de los datos', 400, $validator->errors());
         }
 
-        if (!$this->buscaGrupo($gruposec)) {
+        $grupo = $this->buscaGrupo($gruposec);
+        if (!$grupo) {
             return $this->returnEstatus('Grupo no encontrado', 404, null);
+        }
+
+        // Solo logotipos activos del catálogo; el que ya tiene el grupo se puede conservar aunque se haya desactivado
+        $logo = DB::table('logotipos')->where('archivo', $request->logoSep)->first();
+        if (!$logo || (!(int) $logo->activo && $request->logoSep !== $grupo->logoSep)) {
+            return $this->returnEstatus('Error en la validacion de los datos', 400, [
+                'logoSep' => ['Elige un logotipo activo del catálogo de logotipos.'],
+            ]);
         }
 
         DB::table('grupos')->where('gruposec', $gruposec)->update(['logoSep' => $request->logoSep]);
@@ -270,6 +280,8 @@ class GruposOfertaController extends Controller
         return DB::table('grupos')->where('gruposec', $gruposec)->first();
     }
 
+    // Mismos datos que pide la impresión del acta (DocumentosController::faltantesActa) para salir sin la
+    // marca de agua "ACTA INCOMPLETA": profesor, los tres firmantes guardados, fecha, horas y logotipo
     private function actaCompleta($row)
     {
         return !empty($row->uidProfesor)
@@ -278,7 +290,8 @@ class GruposOfertaController extends Controller
             && !empty($row->uidSupervisor)
             && !empty($row->fechaIni)
             && !empty($row->horaIni)
-            && !empty($row->horaFin);
+            && !empty($row->horaFin)
+            && trim((string) $row->logoSep) !== '';
     }
 
     private function nombreCompleto($persona)

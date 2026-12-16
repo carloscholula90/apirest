@@ -14,10 +14,10 @@ Ejemplo completo y probado: `frontend/oferta-asignaturas/oferta-asignaturas.php`
 Antes de construir o revisar una pantalla, lee `references/reglas-y-diseno-frontend.md`:
 
 - **Parte 1, Diseño:** arquitectura, orden del archivo, prefijo, distribución, paleta clara y oscura, tipografía, espacios, catálogo de componentes y modal.
-- **Parte 2, Reglas F1–F37:** toda pantalla nueva las cumple. Si una no se puede cumplir, dilo en la entrega con el número de regla y el motivo.
+- **Parte 2, Reglas F1–F38:** toda pantalla nueva las cumple. Si una no se puede cumplir, dilo en la entrega con el número de regla y el motivo.
 - **Parte 3, Plantilla:** pantalla completa con prefijo `ejm` para copiar y adaptar.
 
-Al revisar una pantalla existente, reporta cada incumplimiento con su número de regla (por ejemplo, "F19: elimina sin confirmar"). Para detalles visuales que no estén ahí, consulta `references/sistema-de-diseno-siaweb.md` y `references/checklist-consistencia-modales.md`. La API que consume sigue las reglas B1–B35 de la skill `siaweb-api`.
+Al revisar una pantalla existente, reporta cada incumplimiento con su número de regla (por ejemplo, "F20: elimina sin confirmar"). Para detalles visuales que no estén ahí, consulta `references/sistema-de-diseno-siaweb.md` y `references/checklist-consistencia-modales.md`. La API que consume sigue las reglas B1–B35 de la skill `siaweb-api`.
 
 ## Estructura del archivo
 
@@ -54,6 +54,7 @@ Respeta este orden, que es el de las páginas reales:
 El detalle está en `references/reglas-y-diseno-frontend.md`; el documento original, en `references/sistema-de-diseno-siaweb.md` y su checklist en `references/checklist-consistencia-modales.md`. Lo esencial:
 
 - **Color:** tokens del sistema como variables CSS bajo el prefijo de la pantalla, con su variante en `.dark` (Hope UI pone `.dark` en el body). El verde `--accent` es el único color de controles activos; nunca azul. Lo destructivo usa rojo `--danger`.
+- **Sin título ni descripción de la pantalla:** el layout ya pone el nombre de la sección en la banda verde. No lo repitas dentro del contenido ni agregues un párrafo que explique la pantalla; empieza directo con los filtros (F7).
 - **Filtros:** cada uno con etiqueta visible (mayúscula inicial, sin dos puntos), en cascada y sin IDs crudos.
 - **Tabla:** encabezados en mayúsculas grises, sin columnas que repitan lo que ya dice un filtro, estado vacío con título y texto de ayuda.
 - **Selección compartida:** un radio por fila y fila activa resaltada; las pestañas de captura trabajan sobre esa selección.

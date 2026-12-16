@@ -264,19 +264,42 @@ return $final;
             return $this->returnEstatus($validacionRegla, 400, null);
         }
 
-        $filas= DB::table('servicioCarrera')
-                            ->where('idNivel', $request->idNivel  )
+        // El registro se localiza por su secuencia (auto_increment) y sus llaves fijas.
+        // No se filtra por idTurno ni semestre: son los valores NUEVOS que se quieren
+        // guardar; filtrar por ellos hacía que al cambiar el turno no se encontrara la fila.
+        $registro = DB::table('servicioCarrera')
+                            ->where('secuencia', $request->secuencia)
+                            ->where('idNivel', $request->idNivel)
                             ->where('idPeriodo', $request->idPeriodo)
                             ->where('idServicio', $request->idServicio)
                             ->where('idCarrera', $request->idCarrera)
-                            ->where('idTurno', $request->idTurno)
-                            ->where('semestre', $request->semestre)
-                            ->where('secuencia', $request->secuencia)
-                            ->update(['monto' => $request->monto,
+                            ->first();
+
+        if (!$registro)
+            return $this->returnEstatus('No se encontró el registro a actualizar', 404, null);
+
+        DB::table('servicioCarrera')
+                            ->where('secuencia', $registro->secuencia)
+                            ->update(['idTurno' => $request->idTurno,
                             'semestre' => $request->semestre,
-                            'aplicaIns' => $request->aplicaIns
+                            'monto' => $request->monto,
+                            'aplicaIns' => $request->aplicaIns,
+                            'fechaModificacion' => Carbon::now()
                                 ]);
-        
+
+            // Si cambió el turno o el semestre, también se recalculan los cargos
+            // de los alumnos que tenía la regla anterior.
+            if ((int) $registro->idTurno !== (int) $request->idTurno
+                || (int) $registro->semestre !== (int) $request->semestre) {
+                $this->alumnosPorGrupo(
+                    $request->idNivel,
+                    $request->idPeriodo,
+                    $request->idCarrera,
+                    $registro->idTurno,
+                    $registro->semestre
+                );
+            }
+
             $this->alumnosPorGrupo(
                 $request->idNivel,
                 $request->idPeriodo,

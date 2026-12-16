@@ -7,7 +7,8 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
-// Días del turno (dtlTurno) por nivel, en SQLite en memoria con las columnas reales
+// Días del turno (dtlTurno) sin nivel, en SQLite en memoria con las columnas reales de siaweb_pruebas
+// (dtlTurno ya no tiene idNivel: los días del turno aplican a todos los niveles)
 class DetalleTurnoNivelApiTest extends TestCase
 {
     protected function setUp(): void
@@ -20,9 +21,11 @@ class DetalleTurnoNivelApiTest extends TestCase
         ]);
         DB::purge('turno_test');
 
-        Schema::create('nivel', function (Blueprint $table) {
-            $table->integer('idNivel');
+        Schema::create('turno', function (Blueprint $table) {
+            $table->integer('idTurno');
             $table->string('descripcion');
+            $table->string('letra')->nullable();
+            $table->integer('parciales')->nullable();
         });
         Schema::create('dtlTurno', function (Blueprint $table) {
             $table->increments('idDtlTurno');
@@ -30,53 +33,64 @@ class DetalleTurnoNivelApiTest extends TestCase
             $table->string('diaSemana');
             $table->time('horaInicio');
             $table->time('horaFin');
-            $table->integer('idNivel')->nullable();
         });
 
-        DB::table('nivel')->insert([['idNivel' => 4, 'descripcion' => 'BACHILLERATO'], ['idNivel' => 5, 'descripcion' => 'LICENCIATURA']]);
-        DB::table('dtlTurno')->insert(['idDtlTurno' => 1, 'idTurno' => 1, 'diaSemana' => '2', 'horaInicio' => '08:00:00', 'horaFin' => '13:30:00', 'idNivel' => 5]);
+        DB::table('turno')->insert(['idTurno' => 1, 'descripcion' => 'MATUTINO', 'letra' => 'M', 'parciales' => 3]);
+        DB::table('dtlTurno')->insert(['idDtlTurno' => 1, 'idTurno' => 1, 'diaSemana' => '2', 'horaInicio' => '08:00:00', 'horaFin' => '13:30:00']);
     }
 
     private function alta(array $datos)
     {
-        return $this->postJson('/api/detallesturno/create', array_merge(['idTurno' => 1, 'diaSemana' => 2, 'horaInicio' => '07:00', 'horaFin' => '14:00'], $datos));
+        return $this->postJson('/api/detallesturno/create', array_merge(['idTurno' => 1, 'diaSemana' => 3, 'horaInicio' => '07:00', 'horaFin' => '14:00'], $datos));
     }
 
-    public function test_el_mismo_dia_se_puede_dar_de_alta_en_otro_nivel(): void
+    public function test_alta_sin_nivel_y_un_registro_por_dia(): void
     {
-        $this->alta(['idNivel' => 4])->assertOk()->assertJsonPath('detalleTurno.idNivel', 4);
-        $this->alta(['idNivel' => 4])->assertStatus(400)->assertJsonFragment(['message' => 'El dia ya tiene horario en este turno para el nivel, no se permite el empalme de dias']);
-        $this->alta(['idNivel' => 5])->assertStatus(400);
+        $this->alta([])->assertOk()->assertJsonPath('detalleTurno.diaSemana', '3')
+            ->assertJsonMissingPath('detalleTurno.idNivel');
 
-        // Un día general (sin nivel) convive con los de cada nivel, pero solo hay uno general por día
-        $this->alta([])->assertOk()->assertJsonPath('detalleTurno.idNivel', null);
+        // El mismo día no se repite en el turno
         $this->alta([])->assertStatus(400)->assertJsonFragment(['message' => 'El dia ya tiene horario en este turno, no se permite el empalme de dias']);
+        $this->alta(['diaSemana' => 'LUNES'])->assertStatus(400);
 
-        $this->alta(['idNivel' => 99])->assertStatus(400);
-        $this->assertSame(3, DB::table('dtlTurno')->where('idTurno', 1)->where('diaSemana', '2')->count());
+        // Si alguien todavía manda idNivel se ignora: no se valida contra nivel ni se guarda
+        $this->alta(['diaSemana' => 4, 'idNivel' => 99])->assertOk()->assertJsonMissingPath('detalleTurno.idNivel');
+
+        $this->assertSame(['2', '3', '4'], DB::table('dtlTurno')->where('idTurno', 1)->orderBy('diaSemana')->pluck('diaSemana')->all());
     }
 
-    public function test_consulta_por_nivel_con_respaldo_general(): void
+    public function test_consulta_regresa_todos_los_dias_del_turno(): void
     {
-        DB::table('dtlTurno')->insert(['idTurno' => 1, 'diaSemana' => '3', 'horaInicio' => '07:00:00', 'horaFin' => '14:00:00', 'idNivel' => null]);
+        DB::table('dtlTurno')->insert(['idTurno' => 1, 'diaSemana' => '3', 'horaInicio' => '07:00:00', 'horaFin' => '14:00:00']);
 
-        $this->assertSame([5], array_column($this->getJson('/api/detallesturno/1?idNivel=5')->assertOk()->json('detallesTurno'), 'idNivel'));
-        // Bachillerato no tiene propios: el general
-        $this->assertSame(['3'], array_column($this->getJson('/api/detallesturno/1?idNivel=4')->json('detallesTurno'), 'diaSemana'));
-        // Sin filtro: todos
-        $this->assertCount(2, $this->getJson('/api/detallesturno/1')->json('detallesTurno'));
+        $dias = $this->getJson('/api/detallesturno/1')->assertOk()->json('detallesTurno');
+        $this->assertSame(['2', '3'], array_column($dias, 'diaSemana'));
+        $this->assertArrayNotHasKey('idNivel', $dias[0]);
+
+        // ?idNivel ya no filtra
+        $this->assertCount(2, $this->getJson('/api/detallesturno/1?idNivel=5')->json('detallesTurno'));
     }
 
-    public function test_editar_conserva_el_nivel_si_no_llega_y_valida_empalme_en_el_nivel(): void
+    public function test_editar_valida_empalme_en_el_turno(): void
     {
-        $this->alta(['idNivel' => 4, 'diaSemana' => 3])->assertOk();
-        $id = DB::table('dtlTurno')->where('idNivel', 4)->value('idDtlTurno');
+        $this->alta([])->assertOk();
+        $id = DB::table('dtlTurno')->where('diaSemana', '3')->value('idDtlTurno');
 
-        // Sin idNivel se conserva el 4
-        $this->putJson('/api/detallesturno/'.$id, ['idTurno' => 1, 'diaSemana' => 3, 'horaInicio' => '08:00', 'horaFin' => '12:00'])->assertOk();
-        $this->assertSame(4, (int) DB::table('dtlTurno')->where('idDtlTurno', $id)->value('idNivel'));
+        $this->putJson('/api/detallesturno/'.$id, ['idTurno' => 1, 'diaSemana' => 3, 'horaInicio' => '08:00', 'horaFin' => '12:00'])
+            ->assertOk()->assertJsonMissingPath('detalleTurno.idNivel');
+        $this->assertSame('08:00', substr(DB::table('dtlTurno')->where('idDtlTurno', $id)->value('horaInicio'), 0, 5));
 
-        // Moverlo a lunes de licenciatura choca con el que ya existe
-        $this->putJson('/api/detallesturno/'.$id, ['idTurno' => 1, 'diaSemana' => 2, 'horaInicio' => '08:00', 'horaFin' => '12:00', 'idNivel' => 5])->assertStatus(400);
+        // Moverlo al lunes choca con el que ya existe
+        $this->putJson('/api/detallesturno/'.$id, ['idTurno' => 1, 'diaSemana' => 2, 'horaInicio' => '08:00', 'horaFin' => '12:00'])
+            ->assertStatus(400);
+    }
+
+    public function test_turnos_detalles_sin_nivel(): void
+    {
+        $turno = collect($this->getJson('/api/turnos/detalles?idNivel=5')->assertOk()->json('turnos'))->firstWhere('idTurno', 1);
+
+        $this->assertCount(1, $turno['diasTurno']);
+        $this->assertArrayNotHasKey('idNivel', $turno['diasTurno'][0]);
+        $this->assertSame('08:00 - 13:30', $turno['horario']);
     }
 }

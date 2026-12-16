@@ -63,6 +63,8 @@ Así los estilos de una pantalla no tocan a otras ni chocan con ids del layout (
 
 ### 1.4 Distribución de la pantalla
 
+El título de la sección lo pone el layout en la banda verde; la pantalla no lo repite ni le agrega descripción (F7).
+
 ```
 ┌──────────────────────────────────────────────────────────┐
 │ Filtros en cascada (con etiqueta)            [+ Nuevo]   │
@@ -105,7 +107,6 @@ La fuente es **Titillium Web**, que pone el layout; la pantalla no declara otra.
 
 | Elemento | Tamaño | Peso |
 |---|---|---|
-| Título de sección | 23px | 700 |
 | Título de modal o panel | 16px | 700 |
 | Etiqueta de campo | 13px | 600 |
 | Input y texto de tabla | 14px | 400–500 |
@@ -180,49 +181,50 @@ Obligatorias en toda pantalla nueva. Si una no se puede cumplir, se explica en l
 - **F4.** Toda clase, id y variable CSS lleva el prefijo de la pantalla.
 - **F5.** La dirección de la API está solo en `$apiUrl`; nunca escrita en otro lugar.
 - **F6.** Si la pantalla reemplaza una existente que tiene botón Excel (`reporte2()`), se conserva igual.
+- **F7.** La pantalla no repite el nombre de la sección ni agrega un párrafo que la describa: el layout ya muestra el título en la banda verde. El contenido empieza directo con los filtros. Los textos de ayuda solo van junto a un campo o en un estado vacío, cuando hacen falta.
 
 ### Diseño visual
 
-- **F7.** El verde (`accent`) es el único color de controles activos: botones primarios, checkboxes, radios, pestañas, foco. Nada azul en controles.
-- **F8.** Lo destructivo usa rojo (`danger`), nunca el verde de Guardar.
-- **F9.** Todo color sale de los tokens y tiene su valor oscuro bajo `.dark`. No hay colores escritos sueltos en un componente.
-- **F10.** Una acción primaria y una secundaria outline, alineadas a la derecha. Nunca botones de ancho completo centrados.
-- **F11.** Las etiquetas de campo llevan mayúscula inicial y no llevan dos puntos, iguales en toda la pantalla.
-- **F12.** Los datos que vienen de la base se muestran en MAYÚSCULAS (carrera, asignatura, grupo, persona). Etiquetas, botones y mensajes, en redacción normal.
-- **F13.** Las acciones de fila son botones de ícono o un menú ⋮; nunca links de texto sueltos.
-- **F14.** Cada dato va en su propia columna; nunca varios concatenados en una oración ("Folio: X - Importe: Y").
-- **F15.** La tabla no repite en columnas lo que ya dice un filtro.
-- **F16.** Los encabezados y tablas internas siguen la sección 1.7: sin bordes gruesos, radios grandes, sombra suave.
+- **F8.** El verde (`accent`) es el único color de controles activos: botones primarios, checkboxes, radios, pestañas, foco. Nada azul en controles.
+- **F9.** Lo destructivo usa rojo (`danger`), nunca el verde de Guardar.
+- **F10.** Todo color sale de los tokens y tiene su valor oscuro bajo `.dark`. No hay colores escritos sueltos en un componente.
+- **F11.** Una acción primaria y una secundaria outline, alineadas a la derecha. Nunca botones de ancho completo centrados.
+- **F12.** Las etiquetas de campo llevan mayúscula inicial y no llevan dos puntos, iguales en toda la pantalla.
+- **F13.** Los datos que vienen de la base se muestran en MAYÚSCULAS (carrera, asignatura, grupo, persona). Etiquetas, botones y mensajes, en redacción normal.
+- **F14.** Las acciones de fila son botones de ícono o un menú ⋮; nunca links de texto sueltos.
+- **F15.** Cada dato va en su propia columna; nunca varios concatenados en una oración ("Folio: X - Importe: Y").
+- **F16.** La tabla no repite en columnas lo que ya dice un filtro.
+- **F17.** Los encabezados y tablas internas siguen la sección 1.7: sin bordes gruesos, radios grandes, sombra suave.
 
 ### Interacción
 
-- **F17.** Los filtros van en cascada (nivel → periodo → carrera…) y cada uno tiene etiqueta visible. Un filtro dependiente se limpia y deshabilita mientras falta el anterior.
-- **F18.** Editar usa el mismo modal que Nuevo: mismos campos, llega precargado y cambia el título ("Nuevo X" / "Editar X").
-- **F19.** Eliminar siempre pide confirmación en un modal que dice qué se elimina y qué más se pierde. Nunca se borra con un clic.
-- **F20.** Los errores se muestran dentro de la pantalla con el componente de alerta, junto a donde ocurrieron (en el modal si fue en el modal). Nunca `alert()`, `confirm()` ni texto rojo suelto.
-- **F21.** Si el formulario está integrado en la página (no en modal), el éxito se indica con "✓ Guardado" junto al botón.
-- **F22.** Si una acción aplica una regla no evidente (borrado en cascada, registro compartido entre pestañas), el control la comunica; no sugiere más libertad de la que la API permite.
-- **F23.** Cuando hay pestañas de detalle, se selecciona un registro una vez (radio por fila) y todas las pestañas trabajan sobre él.
-- **F24.** Todo estado vacío, de carga o de espera usa el componente de estado vacío con título y texto de ayuda.
-- **F25.** El botón que dispara una petición se deshabilita hasta que la petición termina.
+- **F18.** Los filtros van en cascada (nivel → periodo → carrera…) y cada uno tiene etiqueta visible. Un filtro dependiente se limpia y deshabilita mientras falta el anterior.
+- **F19.** Editar usa el mismo modal que Nuevo: mismos campos, llega precargado y cambia el título ("Nuevo X" / "Editar X").
+- **F20.** Eliminar siempre pide confirmación en un modal que dice qué se elimina y qué más se pierde. Nunca se borra con un clic.
+- **F21.** Los errores se muestran dentro de la pantalla con el componente de alerta, junto a donde ocurrieron (en el modal si fue en el modal). Nunca `alert()`, `confirm()` ni texto rojo suelto.
+- **F22.** Si el formulario está integrado en la página (no en modal), el éxito se indica con "✓ Guardado" junto al botón.
+- **F23.** Si una acción aplica una regla no evidente (borrado en cascada, registro compartido entre pestañas), el control la comunica; no sugiere más libertad de la que la API permite.
+- **F24.** Cuando hay pestañas de detalle, se selecciona un registro una vez (radio por fila) y todas las pestañas trabajan sobre él.
+- **F25.** Todo estado vacío, de carga o de espera usa el componente de estado vacío con título y texto de ayuda.
+- **F26.** El botón que dispara una petición se deshabilita hasta que la petición termina.
 
 ### Datos y API
 
-- **F26.** Los catálogos que no cambian mientras se usa la pantalla se leen con cURL en PHP y pasan a JS con `json_encode($datos, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT)`.
-- **F27.** Todo lo demás pasa por una sola función `api(metodo, ruta, datos)` que manda JSON y convierte los errores de apirest (`{message, error, status}`) en un mensaje legible.
-- **F28.** Los ids van en la ruta, cada parte con `encodeURIComponent`, igual que los define la API.
-- **F29.** Las descripciones que vienen de la API se limpian con `trim` (las de `nivel` y `turno` traen `\r`).
-- **F30.** Un `404` de una lista se trata como lista vacía (algunos recursos viejos lo responden así).
-- **F31.** Si falta un endpoint, se crea en la API; no se rodea desde el front.
-- **F32.** El usuario que inició sesión se lee en PHP de `$_SESSION['id']`. Si decide algo sensible, la API lo verifica (regla B34 del backend).
+- **F27.** Los catálogos que no cambian mientras se usa la pantalla se leen con cURL en PHP y pasan a JS con `json_encode($datos, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT)`.
+- **F28.** Todo lo demás pasa por una sola función `api(metodo, ruta, datos)` que manda JSON y convierte los errores de apirest (`{message, error, status}`) en un mensaje legible.
+- **F29.** Los ids van en la ruta, cada parte con `encodeURIComponent`, igual que los define la API.
+- **F30.** Las descripciones que vienen de la API se limpian con `trim` (las de `nivel` y `turno` traen `\r`).
+- **F31.** Un `404` de una lista se trata como lista vacía (algunos recursos viejos lo responden así).
+- **F32.** Si falta un endpoint, se crea en la API; no se rodea desde el front.
+- **F33.** El usuario que inició sesión se lee en PHP de `$_SESSION['id']`. Si decide algo sensible, la API lo verifica (regla B34 del backend).
 
 ### Estado y robustez
 
-- **F33.** Todo texto de la API se escapa (`escapar()`) antes de insertarlo como HTML.
-- **F34.** Cada valor que el usuario captura se guarda en el estado de JS en el evento `input`, no solo al guardar: la pantalla se repinta al cambiar de pestaña o filtro.
-- **F35.** Una respuesta asíncrona se valida contra el registro que la pidió, no contra lo que se ve en pantalla; un contador de petición descarta respuestas viejas cuando el usuario cambia rápido de selección.
-- **F36.** Repintar la tabla no repinta el detalle si la selección no cambió.
-- **F37.** Si un catálogo llega vacío, la pantalla sigue funcionando y dice qué falta.
+- **F34.** Todo texto de la API se escapa (`escapar()`) antes de insertarlo como HTML.
+- **F35.** Cada valor que el usuario captura se guarda en el estado de JS en el evento `input`, no solo al guardar: la pantalla se repinta al cambiar de pestaña o filtro.
+- **F36.** Una respuesta asíncrona se valida contra el registro que la pidió, no contra lo que se ve en pantalla; un contador de petición descarta respuestas viejas cuando el usuario cambia rápido de selección.
+- **F37.** Repintar la tabla no repinta el detalle si la selección no cambió.
+- **F38.** Si un catálogo llega vacío, la pantalla sigue funcionando y dice qué falta.
 
 ---
 
@@ -262,7 +264,7 @@ function ejmCatalogo($endpoint, $clave)
     return $json[$clave] ?? [];
 }
 
-// Catálogo fijo (F26); el filtro manda ?idNivel= a la API en cargar()
+// Catálogo fijo (F27); el filtro manda ?idNivel= a la API en cargar()
 $niveles = ejmCatalogo($apiUrl . '/niveles', 'niveles');
 $jsonOpciones = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT;
 ?>

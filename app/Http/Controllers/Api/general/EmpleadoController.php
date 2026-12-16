@@ -6,6 +6,7 @@ use App\Models\general\Contacto;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Database\QueryException;
 use App\Http\Controllers\Api\serviciosGenerales\pdfController;
 use Maatwebsite\Excel\Facades\Excel;
 use Illuminate\Support\Facades\Log;     
@@ -13,7 +14,12 @@ use App\Models\general\Persona;
 use App\Models\general\Empleado;    
 use App\Models\general\Integra;
 use App\Models\general\AceptaAviso;
-use App\Http\Controllers\Api\serviciosGenerales\GenericTableExportEsp;
+use Maatwebsite\Excel\Concerns\FromArray;
+use Maatwebsite\Excel\Concerns\WithHeadings;
+use Maatwebsite\Excel\Concerns\WithColumnWidths;
+use Maatwebsite\Excel\Concerns\WithStyles;
+use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
+use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 
 
 
@@ -108,9 +114,11 @@ class EmpleadoController extends Controller{
                 ]);
             } else { // La persona ya existe (por ejemplo como alumno): se le agrega el rol de empleado
                 $newId = $uidExistente;
-                if (!Integra::where('uid', $newId)->where('idRol', 1)->exists())
-                    Integra::create(['uid' => $newId,'secuencia' =>1,'idRol'=> 1]);
             }
+
+            // Rol EMPLEADO (idRol 1) en integra, tanto para persona nueva como existente
+            if (!Integra::where('uid', $newId)->where('idRol', 1)->exists())
+                Integra::create(['uid' => $newId,'secuencia' =>1,'idRol'=> 1]);
 
             Empleado::create([
                                 'uid'=> $newId,
@@ -272,100 +280,145 @@ class EmpleadoController extends Controller{
 
     public function destroy($uid){
 
-       $count = Integra::where('uid', $uid)->where('idRol',1)->count();
+        // Si la persona tiene otro rol (alumno, aspirante) se conserva su aviso de privacidad
+        $tieneOtrosRoles = Integra::where('uid', $uid)->where('idRol', '<>', 1)->exists();
 
-        if ($count > 1) {
-            // Hay más de un registro
-        } else{
-              $deletedRows = AceptaAviso::where('uid', $uid)->delete();
-              $persona = Persona::find($uid);
-        }                        
-        $deletedRows = Empleado::where('uid', $uid)->delete();       
-        $integra = Integra::where('uid', $uid)->delete();
+        try {
+            // Todo o nada: si el disparador rechaza la baja no se borra el aviso ni la integra
+            $empleados = DB::transaction(function () use ($uid, $tieneOtrosRoles) {
+                if (!$tieneOtrosRoles)
+                    AceptaAviso::where('uid', $uid)->delete();
+                $empleados = Empleado::where('uid', $uid)->delete();
+                // Solo el rol EMPLEADO (idRol 1); los demás roles de la persona no se tocan
+                Integra::where('uid', $uid)->where('idRol', 1)->delete();
+                return $empleados;
+            });
+        } catch (QueryException $e) {
+            // SIGNAL SQLSTATE '45000' del disparador: se regresa solo su mensaje, sin el SQL
+            if (($e->errorInfo[0] ?? null) === '45000')
+                return $this->returnEstatus($e->errorInfo[2] ?? 'No se puede eliminar el empleado.', 409, null);
+            throw $e;
+        }
 
-        if (!$integra) 
-            return $this->returnEstatus('Empleado no encontrada',404,null);       
+        if (!$empleados)
+            return $this->returnEstatus('Empleado no encontrado',404,null);       
         return $this->returnEstatus('Empleado eliminada exitosamente',200,null);   
     }
 
    
-    public function generaReporte(){
-        $data = DB::table('empleado')
-        ->leftJoin('persona', 'empleado.uid', '=', 'persona.uid')
-                                ->leftJoin('edoCivil', 'persona.idEdoCivil', '=', 'edoCivil.idEdoCivil')
-                                ->leftJoin('puestos as tc', 'tc.idPuesto', '=', 'empleado.idPuesto')  
-                                ->select(
-                                        'persona.uid',
-                                         DB::raw("CONCAT(persona.nombre, ' ', persona.primerApellido, ' ', persona.segundoApellido) AS nombre"),
-                                        'persona.curp',
-                                        'persona.fechaNacimiento',
-                                        'edoCivil.descripcion as descripcionEdoCivil',
-                                        'tc.descripcion as puesto'
-                                    )
-                                    ->distinct()
-                                    ->get();  
+    // Columnas del catálogo de empleados: clave => [encabezado, ancho PDF, ancho Excel (caracteres)].
+    // Ancho PDF en px de TCPDF (1 px = 1 pt). Carta horizontal con márgenes de 15 mm deja ~707: no pasar de ahí.
+    // Medidos con TCPDF para que en una línea quepan el UID de 7 dígitos, la CURP (hasta 20 caracteres), las fechas dd/mm/aaaa
+    // (celdas con 5 px de relleno) y los encabezados, que se imprimen en 12 pt negritas.
+    // Cada encabezado deja ~10 px libres para no pegarse al siguiente (el encabezado no lleva relleno).
+    // Nombre y puesto se reparten el resto y, si son largos, pasan a una segunda línea sin encimarse.
+    private const COLUMNAS_REPORTE = [
+        'uid'             => ['UID',        50,  10],
+        'nombre'          => ['NOMBRE',     158, 40],
+        'curp'            => ['CURP',       134, 22],
+        'fechaNacimiento' => ['FCH. NAC.',  70,  13],
+        'edoCivil'        => ['EDO. CIVIL', 74,  14],
+        'puesto'          => ['PUESTO',     98,  32],
+        'activo'          => ['ACTIVO',     56,  9],
+        'fechaBaja'       => ['FCH. BAJA',  65,  13],
+    ];
 
-        if(empty($data)){
+    /**
+     * Filas del catálogo de empleados, ya formateadas para PDF y Excel.
+     * Activo = sin fecha de baja (mismo criterio que empleadoBaja()).
+     */
+    private function datosReporte(): array
+    {
+        $fecha = fn ($valor) => $valor ? date('d/m/Y', strtotime(substr($valor, 0, 10))) : '';
+
+        return DB::table('empleado')
+            ->leftJoin('persona', 'empleado.uid', '=', 'persona.uid')
+            ->leftJoin('edoCivil', 'persona.idEdoCivil', '=', 'edoCivil.idEdoCivil')
+            ->leftJoin('puestos as tc', 'tc.idPuesto', '=', 'empleado.idPuesto')
+            ->where('empleado.secuencia', 1)
+            ->orderBy('empleado.uid')
+            ->select(
+                'empleado.uid',
+                'persona.nombre',
+                'persona.primerApellido',
+                'persona.segundoApellido',
+                'persona.curp',
+                'persona.fechaNacimiento',
+                'edoCivil.descripcion as edoCivil',
+                'tc.descripcion as puesto',
+                'empleado.fechabaja'
+            )
+            ->get()
+            ->map(fn ($e) => [
+                'uid'             => (int) $e->uid,
+                // El nombre se arma en PHP: CONCAT en MySQL da NULL si falta un apellido
+                'nombre'          => trim(implode(' ', array_filter([$e->nombre, $e->primerApellido, $e->segundoApellido]))),
+                'curp'            => (string) $e->curp,
+                'fechaNacimiento' => $fecha($e->fechaNacimiento),
+                'edoCivil'        => trim((string) $e->edoCivil),
+                'puesto'          => trim((string) $e->puesto),
+                'activo'          => $e->fechabaja === null ? 'SÍ' : 'NO',
+                'fechaBaja'       => $fecha($e->fechabaja),
+            ])
+            ->all();
+    }
+
+    public function generaReporte(){
+        $data = $this->datosReporte();
+
+        if (empty($data)) {
             return response()->json([
                 'status' => 500,
                 'message' => 'No hay datos para generar el reporte'
             ]);
         }
 
-        // Convertir los datos a un formato de arreglo asociativo
-         $dataArray = $data->map(function ($item) {            
-            return (array) $item;
-        })->toArray();
+        $columnas = self::COLUMNAS_REPORTE;
+        $pdfController = new pdfController();
 
-         // Generar el PDF
-         $pdfController = new pdfController();
-        
-         return $pdfController->generateReport($dataArray,  // Datos
-                                               [50,200,150,150,100,100], // Anchos de columna
-                                               ['uid','nombre','curp','fechaNacimiento','descripcionEdoCivil','puesto'], // Claves
-                                               'CATÁLOGO DE EMPLEADOS', // Título del reporte
-                                               ['UID','NOMBRE','CURP','FCH NACIMIENTO','EDO CIVIL','PUESTO'], 'L','letter',// Encabezados   ,
-                                               'empleados_rpt.pdf'
-         );
-    } 
-      
-    public function exportaExcel() {  
+        return $pdfController->generateReport($data,
+                                              array_column($columnas, 1), // Anchos de columna
+                                              array_keys($columnas),      // Claves
+                                              'CATÁLOGO DE EMPLEADOS',
+                                              array_column($columnas, 0), // Encabezados
+                                              'L', 'letter',
+                                              'empleados_rpt.pdf'
+        );
+    }
+
+    public function exportaExcel() {
         // Ruta del archivo a almacenar en el disco público
         $path = storage_path('app/public/empleados_rpt.xlsx');
-        $selectColumns = ['persona.uid', DB::raw("CONCAT(persona.nombre, ' ', persona.primerApellido, ' ', persona.segundoApellido) AS nombre"), 'persona.curp', 'persona.fechaNacimiento',
-                                        'edoCivil.descripcion as descripcionEdoCivil',
-                                        'tc.descripcion as puesto']; // Seleccionar columnas específicas
-        $namesColumns = ['UID','NOMBRE','CURP','FCH NACIMIENTO','EDO CIVIL','PUESTO']; // Seleccionar columnas específicas
-        
-        $joins = [[ 'table' => 'empleado', // Tabla a unir   
-                    'conditions' => [
-                                    ['first' => 'empleado.uid', 'second' => 'persona.uid']
-                    ],                    
-                    'type' => 'inner' // Tipo de JOIN (en este caso LEFT JOIN)
-                    ],
-                    ['table' => 'edoCivil', // Tabla a unir
-                    'conditions' => [
-                         ['first' => 'persona.idEdoCivil', 'second' => 'edoCivil.idEdoCivil']
-                    ],                     
-                     'type' => 'left' // Tipo de JOIN (en este caso LEFT JOIN)
-                    ],
-                    ['table' => 'puestos as tc', // Tabla a unir
-                    'conditions' => [
-                         ['first' => 'tc.idPuesto', 'second' => 'empleado.idPuesto']
-                    ],
-                     'type' => 'left' // Tipo de JOIN (en este caso LEFT JOIN)
-                    ]
-            ]; 
+        $columnas = self::COLUMNAS_REPORTE;
 
-        $export = new GenericTableExportEsp('persona', 'uid', [], ['persona.uid'], ['asc'], $selectColumns, $joins,$namesColumns);
+        // Mismas filas que el PDF, con anchos fijos por columna y encabezado en negritas
+        $export = new class(array_map('array_values', $this->datosReporte()), $columnas) implements
+            FromArray, WithHeadings, WithColumnWidths, WithStyles {
+            public function __construct(private array $filas, private array $columnas) {}
+
+            public function array(): array { return $this->filas; }
+
+            public function headings(): array { return array_column($this->columnas, 0); }
+
+            public function columnWidths(): array {
+                $anchos = [];
+                foreach (array_values($this->columnas) as $i => $columna)
+                    $anchos[Coordinate::stringFromColumnIndex($i + 1)] = $columna[2];
+                return $anchos;
+            }
+
+            public function styles(Worksheet $hoja) {
+                return [1 => ['font' => ['bold' => true]]];
+            }
+        };
 
         // Guardar el archivo en el disco público
         Excel::store($export, 'empleados_rpt.xlsx', 'public');
-       
+
         // Verifica si el archivo existe usando Storage de Laravel
         if (file_exists($path))  {
             return response()->json([
-                'status' => 200,  
+                'status' => 200,
                 'message' => config('siaweb.reportes_url') . 'empleados_rpt.xlsx' // URL pública para descargar el archivo
             ]);
         } else {
@@ -373,6 +426,6 @@ class EmpleadoController extends Controller{
                 'status' => 500,
                 'message' => 'Error al generar el reporte '
             ]);
-        }  
+        }
     }
 }

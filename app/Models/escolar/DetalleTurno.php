@@ -21,27 +21,15 @@ class DetalleTurno extends Model
         'diaSemana',
         'horaInicio',
         'horaFin',
-        'idNivel',
     ];
 
     /*
-     * Días del turno que aplican a un nivel: los configurados para ese nivel y, si el nivel no tiene,
-     * los que no tienen nivel (generales). Sin nivel, solo los generales. Puede regresar vacío.
+     * Días del turno. dtlTurno ya no tiene idNivel: los días aplican a todos los niveles, así que el
+     * nivel se ignora (se conserva el parámetro para quien todavía lo pasa, como HorarioController).
+     * Puede regresar vacío.
      */
-    public static function paraNivel($idTurno, $idNivel)
+    public static function paraNivel($idTurno, $idNivel = null)
     {
-        $filas = static::where('idTurno', $idTurno)->get();
-
-        if ($idNivel) {
-            $delNivel = $filas->filter(function ($fila) use ($idNivel) {
-                return (int) $fila->idNivel === (int) $idNivel;
-            });
-
-            if ($delNivel->isNotEmpty()) {
-                return $delNivel->values();
-            }
-        }
-
-        return $filas->whereNull('idNivel')->values();
+        return static::where('idTurno', $idTurno)->get();
     }
 }

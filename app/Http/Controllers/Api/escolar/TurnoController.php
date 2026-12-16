@@ -3,7 +3,6 @@
 namespace App\Http\Controllers\Api\escolar;  
 use App\Http\Controllers\Api\escolar\Concerns\ManejaHorarios;
 use App\Http\Controllers\Controller;
-use App\Models\escolar\DetalleTurno;
 use App\Models\escolar\Turno;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
@@ -19,23 +18,18 @@ class TurnoController extends Controller{
     }
 
     /*
-     * Turnos con sus días. Con ?idNivel= se usan los días de ese nivel (o los generales sin nivel si el nivel
-     * no tiene). Sin nivel, un registro por día con el horario más amplio entre niveles, para pantallas que
-     * no distinguen nivel (por ejemplo el horario del profesor).
+     * Turnos con sus días, un registro por día. Los días del turno aplican a todos los niveles
+     * (dtlTurno ya no tiene idNivel); si llega ?idNivel= se ignora.
      */
-    public function turnosConDetalle(Request $request)
+    public function turnosConDetalle()
     {
-        $idNivel = $request->query('idNivel');
-
         $turnos = Turno::with(['detallesTurno' => function ($query) {
             $query->orderByRaw('CAST(diaSemana AS UNSIGNED)');
         }])
             ->orderBy('descripcion')
             ->get()
-            ->map(function ($turno) use ($idNivel) {
-                $detalles = $idNivel
-                    ? DetalleTurno::paraNivel($turno->idTurno, $idNivel)->sortBy(function ($d) { return (int) $this->diaNumero($d->diaSemana); })->values()
-                    : $this->unDiaPorRegistro($turno->detallesTurno);
+            ->map(function ($turno) {
+                $detalles = $this->unDiaPorRegistro($turno->detallesTurno);
                 $horaInicio = $detalles->min('horaInicio');
                 $horaFin = $detalles->max('horaFin');
                 $horario = $horaInicio && $horaFin
@@ -60,7 +54,6 @@ class TurnoController extends Controller{
                             'diaCorto' => $this->diaCorto($detalle->diaSemana),
                             'horaInicio' => $detalle->horaInicio,
                             'horaFin' => $detalle->horaFin,
-                            'idNivel' => $detalle->idNivel !== null ? (int) $detalle->idNivel : null,
                         ];
                     })->values(),
                 ];
@@ -69,7 +62,7 @@ class TurnoController extends Controller{
         return $this->returnData('turnos', $turnos, 200);
     }
 
-    // Junta los días repetidos por nivel en uno solo, con la hora de inicio más temprana y la de fin más tarde
+    // Junta los días repetidos (registros viejos) en uno solo, con la hora de inicio más temprana y la de fin más tarde
     private function unDiaPorRegistro($detalles)
     {
         return $detalles->groupBy(function ($detalle) {
@@ -82,7 +75,6 @@ class TurnoController extends Controller{
             $dia = clone $delDia->first();
             $dia->horaInicio = $delDia->min('horaInicio');
             $dia->horaFin = $delDia->max('horaFin');
-            $dia->idNivel = null;
 
             return $dia;
         })->values();

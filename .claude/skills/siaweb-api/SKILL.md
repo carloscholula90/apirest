@@ -15,7 +15,7 @@ Antes de construir o revisar una API, lee `references/reglas-y-diseno-backend.md
 - **Parte 2, Reglas B1–B35:** todo código nuevo las cumple. Si una no se puede cumplir, dilo en la entrega con el número de regla y el motivo.
 - **Parte 3, Plantillas:** modelo, rutas, controlador CRUD, llave compuesta y transacción, con el recurso de ejemplo `ejemplos`. Están probadas con phpunit.
 
-Al revisar código existente, reporta cada incumplimiento con su número de regla (por ejemplo, "B11: responde 404 con la lista vacía"). La pantalla que consume la API sigue las reglas F1–F37 de la skill `siaweb-secciones`.
+Al revisar código existente, reporta cada incumplimiento con su número de regla (por ejemplo, "B11: responde 404 con la lista vacía"). La pantalla que consume la API sigue las reglas F1–F38 de la skill `siaweb-secciones`.
 
 ## Antes de escribir código: verifica el esquema real
 

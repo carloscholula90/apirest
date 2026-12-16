@@ -53,6 +53,10 @@ $tablas = [
         });
     },
     'fechasCaptura' => null, 'llaveAccesoProfesor' => null, 'bitacoraFirmaCalificaciones' => null,
+    // Acta de examen (imprimedocumentos/actas): tipo de examen y modalidad del plan
+    'tipoExamen' => null, 'modalidad' => null,
+    // Catálogo de logotipos del acta (se omite mientras no exista en siaweb_pruebas)
+    'logotipos' => null,
 ];
 
 $carpeta = __DIR__.'/datos';

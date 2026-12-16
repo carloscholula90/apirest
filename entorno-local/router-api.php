@@ -16,6 +16,22 @@ if (!is_file($datos)) {
     return true;
 }
 
+// PDF y Excel que genera la API local (storage/app/public): se sirven aquí, porque el servidor
+// de reportes de pruebas no tiene los archivos que se generan en esta máquina
+$ruta = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
+if (strpos($ruta, '/reportes-local/') === 0) {
+    $archivo = $base.'/storage/app/public/'.basename(rawurldecode(substr($ruta, strlen('/reportes-local/'))));
+    if (!is_file($archivo)) {
+        http_response_code(404);
+        return true;
+    }
+    $tipos = ['pdf' => 'application/pdf', 'xlsx' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'];
+    header('Content-Type: '.($tipos[strtolower(pathinfo($archivo, PATHINFO_EXTENSION))] ?? 'application/octet-stream'));
+    header('Content-Disposition: inline; filename="'.basename($archivo).'"');
+    readfile($archivo);
+    return true;
+}
+
 chdir($base);
 require $base.'/vendor/autoload.php';
 $app = require $base.'/bootstrap/app.php';
@@ -36,8 +52,8 @@ Illuminate\Support\Facades\DB::purge();
 // Secreto compartido con router-pagina.php para el permiso de registrar llaves (solo local)
 config(['siaweb.secreto_llaves' => 'solo-entorno-local-secreto-llaves-siaweb']);
 
-// Ligas de reportes: en local se usan las de pruebas, como antes de pasar la URL al .env
-config(['siaweb.reportes_url' => 'https://reportes.pruebas.siaweb.com.mx/storage/app/public/']);
+// Ligas de reportes: apuntan a este mismo servidor (ver /reportes-local/ arriba)
+config(['siaweb.reportes_url' => 'http://'.($_SERVER['HTTP_HOST'] ?? '127.0.0.1:8000').'/reportes-local/']);
 
 // Funciones de MySQL que usan los controladores y SQLite no trae
 $pdo = Illuminate\Support\Facades\DB::connection()->getPdo();
@@ -48,6 +64,14 @@ $pdo->sqliteCreateFunction('CONCAT_WS', function ($sep, ...$p) {
     return implode($sep, array_filter($p, function ($v) { return $v !== null; }));
 });
 $pdo->sqliteCreateFunction('IF', function ($c, $si, $no) { return $c ? $si : $no; }, 3);
+// Calificación con letra, como la función CONLETRA de MySQL (8 -> OCHO, 8.5 -> OCHO PUNTO CINCO)
+$pdo->sqliteCreateFunction('CONLETRA', function ($c) {
+    $letras = ['CERO', 'UNO', 'DOS', 'TRES', 'CUATRO', 'CINCO', 'SEIS', 'SIETE', 'OCHO', 'NUEVE', 'DIEZ'];
+    if ($c === null || !is_numeric($c) || $c < 0 || $c > 10) return 'FUERA DE RANGO';
+    $entero = (int) floor($c);
+    $decimal = (int) round(($c - $entero) * 10);
+    return $letras[$entero].($decimal ? ' PUNTO '.$letras[$decimal] : '');
+}, 1);
 
 // CORS para abrir las pantallas desde otro puerto
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'OPTIONS') {

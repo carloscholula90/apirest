@@ -147,10 +147,6 @@ class HorarioController extends Controller
                 return 'El dia de la semana no es valido';
             }
 
-            if (isset($horarios[$numero])) {
-                return 'Cada dia solo puede tener un horario';
-            }
-
             $minutos = (int) $dia['sesiones'] * $duracion;
             $inicio = Carbon::createFromFormat('H:i', $dia['horaIni']);
 
@@ -180,8 +176,23 @@ class HorarioController extends Controller
                 }
             }
 
-            $horarios[$numero] = ['horaIni' => $dia['horaIni'], 'minutos' => $minutos];
+            // Un día puede tener varios bloques de la materia (por ejemplo, antes y después del receso),
+            // pero no encimados entre sí; los que solo se tocan en un extremo sí se permiten
+            foreach ($horarios[$numero] ?? [] as $otro) {
+                if ($this->seEmpalman($dia['horaIni'], $fin, $otro['horaIni'], $otro['horaFin'])) {
+                    return 'Las clases del '.$this->diaNombre($numero).' se enciman: '.$otro['horaIni'].' - '.$otro['horaFin'].' y '.$dia['horaIni'].' - '.$fin;
+                }
+            }
+
+            $horarios[$numero][] = ['horaIni' => $dia['horaIni'], 'horaFin' => $fin, 'minutos' => $minutos];
         }
+
+        foreach ($horarios as &$bloques) {
+            usort($bloques, function ($a, $b) {
+                return strcmp($a['horaIni'], $b['horaIni']);
+            });
+        }
+        unset($bloques);
 
         $sesiones = [];
         $termino = Carbon::parse($periodo->fechaTermino)->startOfDay();
@@ -201,15 +212,18 @@ class HorarioController extends Controller
                 continue;
             }
 
-            $inicio = Carbon::parse($fecha->format('Y-m-d').' '.$horarios[$numero]['horaIni']);
+            // Una sesión por bloque del día
+            foreach ($horarios[$numero] as $bloque) {
+                $inicio = Carbon::parse($fecha->format('Y-m-d').' '.$bloque['horaIni']);
 
-            $sesiones[] = [
-                'grupoSec' => $grupoSec,
-                'fechaIni' => $inicio->format('Y-m-d H:i:s'),
-                'fechaFin' => $inicio->copy()->addMinutes($horarios[$numero]['minutos'])->format('Y-m-d H:i:s'),
-                'day' => $numero,
-                'impartido' => 0,
-            ];
+                $sesiones[] = [
+                    'grupoSec' => $grupoSec,
+                    'fechaIni' => $inicio->format('Y-m-d H:i:s'),
+                    'fechaFin' => $inicio->copy()->addMinutes($bloque['minutos'])->format('Y-m-d H:i:s'),
+                    'day' => $numero,
+                    'impartido' => 0,
+                ];
+            }
         }
 
         if (!$sesiones) {
@@ -232,17 +246,14 @@ class HorarioController extends Controller
 
         try {
             DB::transaction(function () use ($plan, $grupoSec) {
-                $fechasImpartidas = $this->sesionesImpartidas($grupoSec)->pluck('fechaIni')
-                    ->map(function ($fecha) {
-                        return substr($fecha, 0, 10);
-                    })
-                    ->all();
+                $impartidas = $this->sesionesImpartidas($grupoSec)->get(['fechaIni', 'fechaFin'])
+                    ->groupBy(function ($sesion) {
+                        return substr($sesion->fechaIni, 0, 10);
+                    });
 
                 $this->sesionesPendientes($grupoSec, $plan['periodo'])->delete();
 
-                $nuevas = array_filter($plan['sesiones'], function ($sesion) use ($fechasImpartidas) {
-                    return !in_array(substr($sesion['fechaIni'], 0, 10), $fechasImpartidas);
-                });
+                $nuevas = $this->sinLoImpartido($plan['sesiones'], $impartidas);
 
                 foreach (array_chunk($nuevas, 200) as $bloque) {
                     Horario::insert($bloque);
@@ -255,6 +266,78 @@ class HorarioController extends Controller
         return $this->returnData('horario', $this->resumen($grupo), 200);
     }
 
+    /*
+     * En una fecha con sesiones impartidas esas se conservan y solo se agregan los bloques que faltan:
+     * tantos como bloques planeados menos impartidas, y nunca encimados con una impartida.
+     * Con un solo bloque por día, la fecha impartida queda como estaba.
+     */
+    private function sinLoImpartido(array $sesiones, $impartidas)
+    {
+        $porFecha = [];
+
+        foreach ($sesiones as $sesion) {
+            $porFecha[substr($sesion['fechaIni'], 0, 10)][] = $sesion;
+        }
+
+        $nuevas = [];
+
+        foreach ($porFecha as $fecha => $planeadas) {
+            $dadas = $impartidas->get($fecha, collect());
+            $faltan = count($planeadas) - $dadas->count();
+
+            foreach ($planeadas as $sesion) {
+                if ($faltan <= 0) {
+                    break;
+                }
+
+                $encimada = $dadas->contains(function ($dada) use ($sesion) {
+                    return $dada->fechaIni < $sesion['fechaFin'] && $dada->fechaFin > $sesion['fechaIni'];
+                });
+
+                if (!$encimada) {
+                    $nuevas[] = $sesion;
+                    $faltan--;
+                }
+            }
+        }
+
+        return $nuevas;
+    }
+
+    // Bloques del día tomados de la fecha más reciente que tenga sesiones de ese día
+    private function bloquesRecientes($sesiones)
+    {
+        $recientes = [];
+
+        foreach ($sesiones as $sesion) {
+            $fecha = substr($sesion->fechaIni, 0, 10);
+            $clave = ($sesion->grupoSec ?? '').'-'.$sesion->day;
+
+            if (!isset($recientes[$clave]) || $fecha > $recientes[$clave]['fecha']) {
+                $recientes[$clave] = ['fecha' => $fecha, 'sesiones' => []];
+            }
+
+            if ($fecha === $recientes[$clave]['fecha']) {
+                $recientes[$clave]['sesiones'][] = $sesion;
+            }
+        }
+
+        $bloques = [];
+
+        foreach ($recientes as $reciente) {
+            foreach ($reciente['sesiones'] as $sesion) {
+                $bloques[] = $sesion;
+            }
+        }
+
+        // Por día y hora de inicio
+        usort($bloques, function ($a, $b) {
+            return [(int) $a->day, substr($a->fechaIni, 11, 5)] <=> [(int) $b->day, substr($b->fechaIni, 11, 5)];
+        });
+
+        return $bloques;
+    }
+
     private function resumen($grupo)
     {
         $grupoSec = $grupo->gruposec ?? $grupo->grupoSec;
@@ -264,14 +347,14 @@ class HorarioController extends Controller
             ->orderBy('fechaIni')
             ->get(['secHorarios', 'fechaIni', 'fechaFin', 'day', 'impartido']);
 
-        // Cada dia conserva el horario de su sesion mas reciente
+        // Un renglón por bloque: los del día salen de su fecha más reciente; un día puede repetirse
         $dias = [];
 
-        foreach ($sesiones as $sesion) {
+        foreach ($this->bloquesRecientes($sesiones) as $sesion) {
             $inicio = Carbon::parse($sesion->fechaIni);
             $fin = Carbon::parse($sesion->fechaFin);
 
-            $dias[$sesion->day] = [
+            $dias[] = [
                 'day' => (int) $sesion->day,
                 'dia' => $this->diaNombre($sesion->day),
                 'horaIni' => $inicio->format('H:i'),
@@ -280,12 +363,10 @@ class HorarioController extends Controller
             ];
         }
 
-        ksort($dias);
-
         return [
             'grupoSec' => (int) $grupoSec,
             'duracionSesion' => $duracion,
-            'dias' => array_values($dias),
+            'dias' => $dias,
             'total' => $sesiones->count(),
             'impartidas' => $sesiones->where('impartido', 1)->count(),
             'sesiones' => $sesiones,
@@ -372,18 +453,18 @@ class HorarioController extends Controller
             ->orderBy('fechaIni')
             ->get(['grupoSec', 'fechaIni', 'fechaFin', 'day']);
 
-        // Como en el resumen propio, cada grupo y dia conserva el horario de su sesion mas reciente
+        // Como en el resumen propio: los bloques de cada grupo y día salen de su fecha más reciente
         $ocupados = [];
 
-        foreach ($sesiones as $sesion) {
-            $ocupados[$sesion->grupoSec.'-'.$sesion->day] = $relacionados[$sesion->grupoSec] + [
+        foreach ($this->bloquesRecientes($sesiones) as $sesion) {
+            $ocupados[] = $relacionados[$sesion->grupoSec] + [
                 'day' => (int) $sesion->day,
                 'horaIni' => Carbon::parse($sesion->fechaIni)->format('H:i'),
                 'horaFin' => Carbon::parse($sesion->fechaFin)->format('H:i'),
             ];
         }
 
-        return array_values($ocupados);
+        return $ocupados;
     }
 
     // Compara fecha por fecha las sesiones planeadas contra las de los grupos relacionados

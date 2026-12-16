@@ -201,6 +201,76 @@ class PersonaController extends Controller{
         ], 200);
     }    
     
+    // Busca una persona por CURP y dice si es alumno o empleado, según el tipo que pide la pantalla
+    public function buscaPorCurp(Request $request, $curp)
+    {
+        $validator = Validator::make(
+            ['curp' => $curp, 'tipo' => $request->query('tipo')],
+            [
+                'curp' => ['required', 'regex:/^[A-Za-z0-9]{18}$/'],
+                'tipo' => 'required|in:alumno,empleado',
+            ],
+            [
+                'curp.regex' => 'La CURP debe tener 18 caracteres alfanuméricos.',
+                'tipo.required' => 'Indica el tipo a validar: alumno o empleado.',
+                'tipo.in' => 'El tipo debe ser alumno o empleado.',
+            ]
+        );
+
+        if ($validator->fails()) {
+            return $this->returnEstatus('Error en la validacion de los datos', 400, $validator->errors());
+        }
+
+        $curp = mb_strtoupper(trim($curp), 'UTF-8');
+        $tipo = $request->query('tipo');
+
+        $persona = DB::table('persona')
+            ->select('uid', 'curp', 'nombre', 'primerApellido', 'segundoApellido', 'fechaNacimiento', 'sexo', 'rfc')
+            ->whereRaw('UPPER(TRIM(curp)) = ?', [$curp])
+            ->first();
+
+        if (!$persona) {
+            return $this->returnEstatus('No existe una persona con la CURP ' . $curp, 404, null);
+        }
+
+        $limpia = function ($valor) {
+            return $valor === null ? null : trim(str_replace("\r", '', $valor));
+        };
+
+        $datos = [
+            'uid' => (int) $persona->uid,
+            'curp' => $limpia($persona->curp),
+            'nombre' => $limpia($persona->nombre),
+            'primerApellido' => $limpia($persona->primerApellido),
+            'segundoApellido' => $limpia($persona->segundoApellido),
+            // Armado en PHP para que un apellido nulo no anule el nombre (B26)
+            'nombreCompleto' => implode(' ', array_filter([
+                $limpia($persona->nombre),
+                $limpia($persona->primerApellido),
+                $limpia($persona->segundoApellido),
+            ], 'strlen')),
+            'fechaNacimiento' => $persona->fechaNacimiento,
+            'sexo' => $limpia($persona->sexo),
+            'rfc' => $limpia($persona->rfc),
+            'tipo' => $tipo,
+        ];
+
+        // Vigente: empleado sin fecha de baja; alumno con alguna matrícula activa
+        if ($tipo === 'empleado') {
+            $datos['esEmpleado'] = DB::table('empleado')
+                ->where('uid', $persona->uid)
+                ->whereNull('fechabaja')
+                ->exists();
+        } else {
+            $datos['esAlumno'] = DB::table('alumno')
+                ->where('uid', $persona->uid)
+                ->where('activo', 1)
+                ->exists();
+        }
+
+        return $this->returnData('persona', $datos, 200);
+    }
+
      // Muestra una persona por ID
      public function show($uid){
         $persona = Persona::find($uid);

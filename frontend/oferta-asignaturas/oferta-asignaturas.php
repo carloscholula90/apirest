@@ -185,6 +185,7 @@ $jsonOpciones = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_
     .ofa-modal .modal-body { padding: 4px 22px 22px; display: flex; flex-direction: column; gap: 14px; }
     .ofa-modal .modal-footer { border-top: 1px solid var(--ofa-muted); padding: 14px 22px; gap: 10px; }
     .ofa-modal .ofa-resumen { background: var(--ofa-accent-soft); color: var(--ofa-accent-strong); border-radius: 10px; padding: 12px 14px; font-size: 14px; font-weight: 600; display: flex; flex-direction: column; gap: 2px; }
+    .ofa-modal .ofa-resumen .ofa-resumen-valor { font-weight: 500; }
     .ofa-modal .ofa-resumen.peligro { background: var(--ofa-bad-bg); color: var(--ofa-bad-text); }
     .ofa-modal .ofa-logos { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; }
     .ofa-modal .ofa-logo { position: relative; display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1.5px solid var(--ofa-border); border-radius: 10px; background: var(--ofa-surface); color: var(--ofa-text); font-size: 13px; font-weight: 600; text-align: center; }
@@ -197,10 +198,24 @@ $jsonOpciones = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_
     .ofa-logo-img.sin-imagen { background: var(--ofa-muted); color: var(--ofa-text-muted); font-size: 12px; font-weight: 500; }
     .ofa .ofa-logo-actual { display: inline-flex; align-items: center; gap: 10px; vertical-align: middle; }
     .ofa .ofa-logo-actual .ofa-logo-img { width: 120px; height: 44px; padding: 4px; border: 1px solid var(--ofa-border); }
+    /* Imprimir documentos en lote */
+    .ofa-modal .form-select { border: 1.5px solid var(--ofa-border); border-radius: 10px; background-color: var(--ofa-surface); color: var(--ofa-text); }
+    .ofa-modal .form-select:focus { border-color: var(--ofa-accent); box-shadow: 0 0 0 3px var(--ofa-accent-soft); }
+    .ofa-modal .ofa-docs { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+    .ofa-modal .ofa-doc { display: flex; align-items: flex-start; gap: 10px; margin: 0; padding: 12px 14px; border: 1.5px solid var(--ofa-border); border-radius: 10px; cursor: pointer; font-size: 14px; font-weight: 600; }
+    .ofa-modal .ofa-doc:has(input:checked) { border-color: var(--ofa-accent); background: var(--ofa-accent-soft); }
+    .ofa-modal .ofa-doc input { margin-top: 3px; accent-color: var(--ofa-accent); width: 16px; height: 16px; flex-shrink: 0; }
+    .ofa-modal .ofa-doc small { display: block; font-weight: 500; color: var(--ofa-text-muted); font-size: 12.5px; }
+    .ofa-modal .ofa-listos { display: flex; flex-direction: column; gap: 8px; }
+    .ofa-modal .ofa-listo { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; border-radius: 10px; background: var(--ofa-accent-soft); color: var(--ofa-accent-strong); font-size: 14px; font-weight: 600; }
+    .ofa-modal .ofa-listo a { color: var(--ofa-accent-strong); text-decoration: underline; white-space: nowrap; }
+    /* Visor del PDF en la misma ventana, como Reporte de alumnos inscritos; fondo blanco aunque esté en modo oscuro */
+    .ofa-modal .ofa-visor { width: 100%; height: 70vh; border: 1px solid var(--ofa-border); border-radius: 10px; background: #ffffff; }
   </style>
 
   <div class="list_btn_header" style="margin-bottom: 20px;">
       <a class="btn btn-primario button_reporte" data-titulo="Grupos" data-tipo="excel"><img src="/images/csv.png">Excel</a>
+      <button type="button" class="btn btn-primario" id="ofa-btn-imprimir"><i class="bi bi-printer"></i> Imprimir documentos</button>
   </div>
 
   <div class="--container ofa" id="ofa">
@@ -350,7 +365,7 @@ $jsonOpciones = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_
           <div class="ofa-error"></div>
         </div>
         <div class="modal-footer">
-          <button type="button" class="ofa-btn texto-peligro me-auto d-none" id="ofa-dia-quitar">Quitar día</button>
+          <button type="button" class="ofa-btn texto-peligro me-auto d-none" id="ofa-dia-quitar">Quitar clase</button>
           <button type="button" class="ofa-btn secundario" data-bs-dismiss="modal">Cancelar</button>
           <button type="submit" class="ofa-btn primario">Aplicar</button>
         </div>
@@ -378,6 +393,60 @@ $jsonOpciones = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_
     </div>
   </div>
 
+  <!-- Imprimir pase de lista y acta de examen en lote, según los filtros -->
+  <div class="modal fade ofa-modal" id="ofa-modal-imprimir" tabindex="-1" aria-labelledby="ofa-titulo-imprimir" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-xl">
+      <form class="modal-content" id="ofa-form-imprimir" novalidate>
+        <div class="modal-header">
+          <h2 class="modal-title" id="ofa-titulo-imprimir"><span class="ofa-icono"><i class="bi bi-printer"></i></span>Imprimir documentos</h2>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+        </div>
+        <div class="modal-body">
+          <div class="row g-3">
+            <div class="col-md-4">
+              <label class="ofa-label" for="ofa-imp-nivel">Nivel</label>
+              <select class="form-select" id="ofa-imp-nivel" required aria-required="true"></select>
+            </div>
+            <div class="col-md-4">
+              <label class="ofa-label" for="ofa-imp-periodo">Periodo</label>
+              <select class="form-select" id="ofa-imp-periodo" required aria-required="true"></select>
+            </div>
+            <div class="col-md-4">
+              <label class="ofa-label" for="ofa-imp-carrera">Carrera</label>
+              <select class="form-select" id="ofa-imp-carrera" required aria-required="true"></select>
+            </div>
+            <div class="col-md-4">
+              <label class="ofa-label" for="ofa-imp-turno">Turno</label>
+              <select class="form-select" id="ofa-imp-turno" required aria-required="true"></select>
+            </div>
+            <div class="col-md-4">
+              <label class="ofa-label" for="ofa-imp-semestre">Grado</label>
+              <select class="form-select" id="ofa-imp-semestre"></select>
+            </div>
+            <div class="col-md-4">
+              <label class="ofa-label" for="ofa-imp-grupo">Sección (grupo)</label>
+              <select class="form-select" id="ofa-imp-grupo"></select>
+            </div>
+          </div>
+          <fieldset>
+            <legend class="ofa-label">Documento</legend>
+            <div class="ofa-docs" role="radiogroup" aria-label="Documento a imprimir">
+              <label class="ofa-doc"><input type="radio" name="ofa-imp-doc" value="paseslista" checked><span>Pase de lista<small>Lista de evaluación y asistencias parciales</small></span></label>
+              <label class="ofa-doc"><input type="radio" name="ofa-imp-doc" value="actas"><span>Acta de examen<small>Con calificaciones y firmantes del acta</small></span></label>
+            </div>
+          </fieldset>
+          <div class="ofa-ayuda" id="ofa-imp-total" aria-live="polite"></div>
+          <div class="ofa-listos" id="ofa-imp-listos" aria-live="polite"></div>
+          <div class="ofa-error"></div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="ofa-btn secundario" data-bs-dismiss="modal">Cerrar</button>
+          <button type="submit" class="ofa-btn primario" id="ofa-imp-ok"><i class="bi bi-printer"></i> Imprimir documentos</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- EXCEL -->
   <template id="excel">
       <iframe src="https://view.officeapps.live.com/op/view.aspx?src=<?= reporte2($apiUrl . '/grupos/reporte') ?>" style="width:100%; height: 800px;"></iframe>
@@ -399,16 +468,19 @@ $jsonOpciones = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_
     var DIAS_CORTOS = { 1: 'Dom', 2: 'Lun', 3: 'Mar', 4: 'Mié', 5: 'Jue', 6: 'Vie', 7: 'Sáb' };
     var FIRMANTES = ['secretario', 'presidente', 'supervisor'];
     var MAX_SESIONES = 4;
-    // Logotipos de la SEP en /secciones/img/logos; grupos.logoSep guarda solo el nombre del archivo
+    // Logotipos del catálogo (/logotipos); grupos.logoSep guarda solo el nombre del archivo.
+    // Los anteriores al catálogo tienen su imagen en /secciones/img/logos hasta que se suban a la API
     var RUTA_LOGOS = 'img/logos/';
-    var LOGOS_SEP = ['01', '02', '03', '04', '05', '06', '07'].map(function (n) { return 'logo-sep-ajustado-' + n + '.png'; });
+    var LOGOS = [];
+    var logosCargados = null;
 
-    var estado = { filas: [], seleccion: null, tab: 'acta', acta: null, horario: null, borrador: {}, turnoPrevio: null, periodos: [], menuFila: null, logo: null, pedido: 0, confirmar: null };
+    var estado = { filas: [], seleccion: null, tab: 'acta', acta: null, horario: null, borrador: {}, diaEditado: null, bloqueEditado: null, turnoPrevio: null, periodos: [], menuFila: null, logo: null, pedido: 0, confirmar: null };
     var $detalle = $('#ofa-detalle');
     var temporizador = null;
 
     // Los modales van al body para que el layout no los recorte
-    $('#ofa-modal-capacidad, #ofa-modal-logotipo, #ofa-modal-dia, #ofa-modal-confirmar, #ofa-menu').appendTo('body');
+    $('#ofa-modal-capacidad, #ofa-modal-logotipo, #ofa-modal-dia, #ofa-modal-confirmar, #ofa-modal-imprimir, #ofa-menu').appendTo('body');
+    var modalImprimir = new bootstrap.Modal('#ofa-modal-imprimir');
     var modalDia = new bootstrap.Modal('#ofa-modal-dia');
     var modalCapacidad = new bootstrap.Modal('#ofa-modal-capacidad');
     var modalLogotipo = new bootstrap.Modal('#ofa-modal-logotipo');
@@ -899,16 +971,40 @@ $jsonOpciones = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_
       });
     }
 
-    // Nombre corto para mostrar: logo-sep-ajustado-03.png -> Logotipo 03
-    function nombreLogo(logo) {
-      var m = /logo-sep-ajustado-(\d+)\.png$/i.exec(logo || '');
-      return m ? 'Logotipo ' + m[1] : (logo || 'Sin logotipo');
+    // Catálogo de logotipos; se pide una vez y se reusa. Si falla, se puede volver a pedir
+    function cargarLogos() {
+      if (!logosCargados) {
+        logosCargados = api('GET', '/logotipos').done(function (r) {
+          LOGOS = r.logotipos || [];
+        }).fail(function () {
+          logosCargados = null;
+        });
+      }
+      return logosCargados;
     }
 
-    // Vista previa; si la imagen no carga (logotipos anteriores) queda el aviso y el nombre se ve a un lado
+    function buscaLogo(archivo) {
+      return LOGOS.find(function (l) { return l.archivo === archivo; });
+    }
+
+    // Nombre del catálogo; si el archivo no está en él, el nombre del archivo
+    function nombreLogo(logo) {
+      var l = buscaLogo(logo);
+      return l ? l.descripcion : (logo || 'Sin logotipo');
+    }
+
+    function urlLogo(logo) {
+      var l = buscaLogo(logo);
+      if (l && l.tieneImagen) {
+        return API + '/logotipos/imagen/' + encodeURIComponent(logo) + '?v=' + encodeURIComponent(l.fechaModificacion || l.fechaAlta || '');
+      }
+      return RUTA_LOGOS + encodeURIComponent(logo);
+    }
+
+    // Vista previa; si la imagen no carga queda el aviso y el nombre se ve a un lado
     function imagenLogo(logo) {
       if (!logo) return '<span class="ofa-logo-img sin-imagen">Sin logotipo</span>';
-      return '<span class="ofa-logo-img"><img src="' + escapar(RUTA_LOGOS + logo) + '" alt="' + escapar(nombreLogo(logo)) + '" loading="lazy"'
+      return '<span class="ofa-logo-img"><img src="' + escapar(urlLogo(logo)) + '" alt="' + escapar(nombreLogo(logo)) + '" loading="lazy"'
         + ' onerror="this.parentNode.classList.add(\'sin-imagen\');this.parentNode.textContent=\'Sin vista previa\'"></span>';
     }
 
@@ -916,22 +1012,51 @@ $jsonOpciones = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_
       return '<span class="ofa-logo-actual">' + imagenLogo(logo) + '<span>' + escapar(nombreLogo(logo)) + '</span></span>';
     }
 
+    // Solo los activos; el que ya tiene el grupo se muestra aunque esté desactivado, para poder conservarlo
     function pintarLogos() {
-      $('#ofa-logos').html($.map(LOGOS_SEP, function (logo) {
-        var on = logo === estado.logo;
-        return '<button type="button" class="ofa-logo' + (on ? ' on' : '') + '" data-logo="' + escapar(logo) + '" role="radio" aria-checked="' + on + '">'
-          + imagenLogo(logo) + '<span>' + escapar(nombreLogo(logo)) + '</span></button>';
+      var lista = LOGOS.filter(function (l) { return Number(l.activo) || l.archivo === estado.logo; });
+      if (!lista.length) {
+        $('#ofa-logos').html(vacio('Sin logotipos activos', 'Agrega o activa uno en el Catálogo de logotipos.'));
+        return;
+      }
+      $('#ofa-logos').html($.map(lista, function (l) {
+        var on = l.archivo === estado.logo;
+        return '<button type="button" class="ofa-logo' + (on ? ' on' : '') + '" data-logo="' + escapar(l.archivo) + '" role="radio" aria-checked="' + on + '">'
+          + imagenLogo(l.archivo) + '<span>' + escapar(l.descripcion) + (Number(l.activo) ? '' : ' (inactivo)') + '</span></button>';
       }).join(''));
     }
 
     // ---------- Horario ----------
 
+    // borrador: por día, la lista de bloques de clase de esta materia ordenada por hora ({ horaIni, sesiones })
     function recibirHorario(horario) {
       estado.horario = horario;
       estado.borrador = {};
       $.each(horario.dias || [], function (_, d) {
-        estado.borrador[d.day] = { horaIni: d.horaIni, sesiones: d.sesiones && d.sesiones <= MAX_SESIONES ? d.sesiones : 1 };
+        (estado.borrador[d.day] = estado.borrador[d.day] || []).push({ horaIni: d.horaIni, sesiones: d.sesiones && d.sesiones <= MAX_SESIONES ? d.sesiones : 1 });
       });
+      $.each(estado.borrador, function (n, lista) { ordenarBloques(lista); });
+    }
+
+    function ordenarBloques(lista) {
+      return lista.sort(function (a, b) { return minutos(a.horaIni) - minutos(b.horaIni); });
+    }
+
+    function bloquesDia(n, borrador) {
+      return (borrador || estado.borrador)[n] || [];
+    }
+
+    // Copia del borrador para armar un cambio sin tocar el estado hasta que la API lo acepte
+    function copiaBorrador() {
+      var copia = {};
+      $.each(estado.borrador, function (n, lista) {
+        copia[n] = lista.map(function (b) { return { horaIni: b.horaIni, sesiones: b.sesiones }; });
+      });
+      return copia;
+    }
+
+    function tieneClases(borrador) {
+      return ORDEN_DIAS.some(function (n) { return bloquesDia(n, borrador).length > 0; });
     }
 
     function horaFin(dia, duracion) {
@@ -955,7 +1080,8 @@ $jsonOpciones = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_
         + (h.total ? '<span>' + h.total + ' sesiones guardadas' + (h.impartidas ? ', ' + h.impartidas + ' impartidas (no se modifican)' : '') + '</span>' : '<span>Sin horario guardado</span>') + '</span></div>'
         + cuadricula(fila, duracion)
         + leyendaHorario()
-        + '<div class="ofa-ayuda mt-3">Pulsa una celda libre para agregar la clase de ese día o la clase de esta materia para cambiarla o quitarla; solo hay un horario por día y cada cambio se guarda al momento. '
+        + '<div class="ofa-ayuda mt-3">Pulsa una celda libre para agregar una clase ese día o una clase de esta materia para cambiarla o quitarla; cada cambio se guarda al momento. '
+        + 'Un día puede tener varias clases de la materia, por ejemplo antes y después del receso, siempre que no se enciman. '
         + 'Las clases de otras materias del grupo se cambian seleccionando esa materia en la tabla. Las sesiones cubren el periodo y omiten los días festivos; las impartidas se conservan.</div>'
         + '<div class="ofa-error mt-3"></div>');
     }
@@ -1001,17 +1127,23 @@ $jsonOpciones = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_
       return ((estado.horario && estado.horario.ocupados) || []).filter(function (o) { return o.tipo === 'grupo'; });
     }
 
-    function ocupadosDia(n) {
-      var lista = bloquesTurno();
+    // También cuentan las otras clases de esta materia ese día; excluir es el índice de la clase que se edita
+    function ocupadosDia(n, excluir) {
+      var lista = bloquesTurno(), duracion = filaSeleccionada() ? filaSeleccionada().duracionSesion : 0;
       $.each(ocupadosGrupo(), function (_, o) {
         if (Number(o.day) !== n) return;
         lista.push({ ini: minutos(o.horaIni), fin: minutos(o.horaFin), texto: o.idAsignatura + ' del mismo grupo' });
       });
+      $.each(bloquesDia(n), function (i, b) {
+        if (i === excluir || !duracion) return;
+        var ini = minutos(b.horaIni);
+        lista.push({ ini: ini, fin: ini + b.sesiones * duracion, texto: 'otra clase de esta materia' });
+      });
       return lista;
     }
 
-    function choque(n, ini, fin) {
-      return ocupadosDia(n).find(function (o) { return o.ini < fin && o.fin > ini; }) || null;
+    function choque(n, ini, fin, excluir) {
+      return ocupadosDia(n, excluir).find(function (o) { return o.ini < fin && o.fin > ini; }) || null;
     }
 
     /*
@@ -1023,14 +1155,18 @@ $jsonOpciones = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_
       var rangos = rangosTurno(fila.idTurno);
       var conTurno = Object.keys(rangos).length > 0;
       var cortes = bloquesTurno();
-      var bloques = ORDEN_DIAS.filter(function (n) { return estado.borrador[n] && estado.borrador[n].horaIni; }).map(function (n) {
-        var ini = minutos(estado.borrador[n].horaIni);
-        return { dia: n, ini: ini, fin: Math.min(ini + estado.borrador[n].sesiones * duracion, 1440) };
+      // Cada clase de esta materia, con su día y su posición en la lista del día
+      var bloques = [];
+      $.each(ORDEN_DIAS, function (_, n) {
+        $.each(bloquesDia(n), function (i, b) {
+          var ini = minutos(b.horaIni);
+          bloques.push({ dia: n, indice: i, sesiones: b.sesiones, ini: ini, fin: Math.min(ini + b.sesiones * duracion, 1440) });
+        });
       });
 
       // Días: los del turno y los que ya tienen clase (para poder quitarla); sin turno configurado, lunes a sábado
       var dias = ORDEN_DIAS.filter(function (n) {
-        return rangos[n] || estado.borrador[n] || (!conTurno && n !== 1);
+        return rangos[n] || bloquesDia(n).length || (!conTurno && n !== 1);
       });
 
       // Las filas parten del inicio del turno y se extienden por sesiones completas hasta cubrir todas las clases
@@ -1093,7 +1229,7 @@ $jsonOpciones = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_
             return;
           }
           html += '<button type="button" class="ofa-hcell" style="' + lugar + '" data-dia="' + n + '" data-ini="' + horaDesdeMinutos(ren.ini) + '"'
-            + ' aria-label="' + (estado.borrador[n] ? 'Cambiar la clase del ' : 'Agregar clase el ') + DIAS[n] + ' a las ' + horaDesdeMinutos(ren.ini) + '"></button>';
+            + ' aria-label="Agregar clase el ' + DIAS[n] + ' a las ' + horaDesdeMinutos(ren.ini) + '"></button>';
         });
       });
 
@@ -1110,9 +1246,9 @@ $jsonOpciones = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_
 
       // Clase de esta materia: clave, nombre y horario; el texto completo también queda en el title
       $.each(bloques, function (_, b) {
-        var sesiones = estado.borrador[b.dia].sesiones;
+        var sesiones = b.sesiones;
         var horas = horaDesdeMinutos(b.ini) + ' – ' + horaDesdeMinutos(b.fin % 1440) + ' · ' + (sesiones === 1 ? '1 sesión' : sesiones + ' sesiones');
-        html += '<button type="button" class="ofa-hblk" data-dia="' + b.dia + '" style="grid-column:' + columna(b.dia) + ';grid-row:' + renglon(b.ini) + ' / ' + Math.max(renglon(b.fin), renglon(b.ini) + 1) + '"'
+        html += '<button type="button" class="ofa-hblk" data-dia="' + b.dia + '" data-indice="' + b.indice + '" style="grid-column:' + columna(b.dia) + ';grid-row:' + renglon(b.ini) + ' / ' + Math.max(renglon(b.fin), renglon(b.ini) + 1) + '"'
           + ' title="' + escapar(fila.idAsignatura + ' · ' + limpio(fila.asignatura) + '\n' + horas) + '"'
           + ' aria-label="Cambiar la clase del ' + DIAS[b.dia] + ', ' + horaDesdeMinutos(b.ini) + ' a ' + horaDesdeMinutos(b.fin % 1440) + '">'
           + '<strong>' + escapar(fila.idAsignatura) + '</strong><span class="ofa-hblk-nombre">' + escapar(limpio(fila.asignatura)) + '</span><span>' + horas + '</span></button>';
@@ -1141,9 +1277,12 @@ $jsonOpciones = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_
       return rangos[n] || false;
     }
 
-    function abrirDia(n, horaIni) {
-      var fila = filaSeleccionada(), duracion = fila.duracionSesion, actual = estado.borrador[n], rango = rangoDia(n);
+    // indice: la clase de ese día que se cambia; sin él se agrega una clase más al día
+    function abrirDia(n, horaIni, indice) {
+      var fila = filaSeleccionada(), duracion = fila.duracionSesion, rango = rangoDia(n);
+      var actual = indice !== undefined && indice !== null ? bloquesDia(n)[indice] : null;
       estado.diaEditado = n;
+      estado.bloqueEditado = actual ? indice : null;
       $('#ofa-dia-titulo').text((actual ? 'Clase del ' : 'Agregar clase el ') + DIAS[n]);
       $('#ofa-dia-grupo').text(fila.grupo + ' · ' + fila.idAsignatura + ' · ' + limpio(fila.asignatura));
       $('#ofa-dia-ini').val(actual && actual.horaIni ? actual.horaIni : horaIni)
@@ -1153,6 +1292,16 @@ $jsonOpciones = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_
         ? 'El turno ' + limpio(fila.turno) + ' no tiene clases el ' + DIAS[n] + '. Solo puedes quitar esta clase.'
         : rango ? 'Horario del turno el ' + DIAS[n] + ': ' + horaDesdeMinutos(rango.ini) + ' – ' + horaDesdeMinutos(rango.fin) + '. La hora de fin se calcula con la duración de ' + duracion + ' min por sesión.'
           : 'La hora de fin se calcula con la duración de ' + duracion + ' min por sesión.');
+      // Avisa qué otras clases tiene la materia ese día: la nueva se suma, no las reemplaza
+      var otras = bloquesDia(n).filter(function (b, i) { return i !== estado.bloqueEditado; }).map(function (b) {
+        return horaDesdeMinutos(minutos(b.horaIni)) + ' – ' + horaFin(b, duracion);
+      });
+      if (otras.length) {
+        var una = otras.length === 1;
+        var inicio = actual ? (una ? 'Ese día también tiene la clase de ' : 'Ese día también tiene las clases de ')
+          : (una ? 'Se agrega como otra clase; ese día ya tiene la de ' : 'Se agrega como otra clase; ese día ya tiene las de ');
+        $('#ofa-dia-turno').append(document.createTextNode(' ' + inicio + otras.join(' y ') + '.'));
+      }
       $('#ofa-form-dia [type="submit"]').prop('disabled', rango === false);
       $('#ofa-dia-quitar').toggleClass('d-none', !actual);
       $('#ofa-modal-dia .ofa-error').empty();
@@ -1168,7 +1317,7 @@ $jsonOpciones = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_
       for (var s = 1; s <= MAX_SESIONES; s++) {
         if (rango && ini !== null && ini + s * duracion > rango.fin) break;
         // Sesiones seguidas: si la siguiente pisa un receso u otra clase, ya no se ofrecen más
-        estorbo = ini !== null ? choque(estado.diaEditado, ini, ini + s * duracion) : null;
+        estorbo = ini !== null ? choque(estado.diaEditado, ini, ini + s * duracion, estado.bloqueEditado) : null;
         if (estorbo) break;
         validas.push(s);
         opciones += '<option value="' + s + '">' + (s === 1 ? '1 sesión' : s + ' sesiones seguidas') + ' (' + (s * duracion) + ' min)</option>';
@@ -1186,14 +1335,16 @@ $jsonOpciones = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_
     }
 
     /*
-     * Cada cambio de la cuadrícula se guarda en ese momento: se manda el horario completo (un día por clase)
-     * y la API regenera las sesiones no impartidas del periodo. Sin días con clase, se elimina el horario.
+     * Cada cambio de la cuadrícula se guarda en ese momento: se manda el horario completo (un renglón por clase;
+     * un día puede repetirse) y la API regenera las sesiones no impartidas del periodo. Sin clases, se elimina el horario.
      * El estado solo cambia si la API acepta, para no mostrar algo que no quedó guardado.
      */
     function guardarHorario(borrador) {
-      var id = estado.seleccion;
-      var dias = ORDEN_DIAS.filter(function (n) { return borrador[n]; }).map(function (n) {
-        return { day: n, horaIni: borrador[n].horaIni, sesiones: borrador[n].sesiones };
+      var id = estado.seleccion, dias = [];
+      $.each(ORDEN_DIAS, function (_, n) {
+        $.each(bloquesDia(n, borrador), function (_, b) {
+          dias.push({ day: n, horaIni: b.horaIni, sesiones: b.sesiones });
+        });
       });
       var peticion = dias.length
         ? api('PUT', '/horarios/' + id, { dias: dias })
@@ -1418,15 +1569,22 @@ $jsonOpciones = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_
     $detalle.on('click', '#ofa-guardar-acta', guardarActa);
     $detalle.on('click', '#ofa-btn-logo', function () {
       estado.logo = estado.acta.logoSep || null;
-      pintarLogos();
       $('#ofa-modal-logotipo .ofa-error').empty();
+      $('#ofa-logos').html(vacio('Cargando…', 'Consultando el catálogo de logotipos.'));
       modalLogotipo.show();
+      cargarLogos().done(pintarLogos).fail(function (mensaje) {
+        $('#ofa-logos').empty();
+        $('#ofa-modal-logotipo .ofa-error').html(alerta('No se pudo cargar el catálogo de logotipos. ' + mensaje));
+      });
     });
 
-    // Celda vacía: agrega la clase de ese día a esa hora; si el día ya tiene clase, la abre para cambiarla
-    // Solo celdas libres y la clase de esta materia; lo de otras materias y del profesor no responde
-    $detalle.on('click', 'button.ofa-hcell, button.ofa-hblk', function () {
-      abrirDia(Number($(this).data('dia')), $(this).data('ini'));
+    // Celda libre: agrega otra clase ese día a esa hora (aunque el día ya tenga clase); clase de esta materia: la abre para cambiarla
+    // Lo de otras materias y del profesor no responde
+    $detalle.on('click', 'button.ofa-hcell', function () {
+      abrirDia(Number($(this).data('dia')), $(this).data('ini'), null);
+    });
+    $detalle.on('click', 'button.ofa-hblk', function () {
+      abrirDia(Number($(this).data('dia')), null, Number($(this).data('indice')));
     });
 
     // Al cambiar la hora de inicio se recalculan las duraciones que caben; la hora de fin nunca se captura
@@ -1446,12 +1604,16 @@ $jsonOpciones = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_
         return $error.html(alerta('La clase debe quedar entre ' + horaDesdeMinutos(rango.ini) + ' y ' + horaDesdeMinutos(rango.fin) + ', el horario del turno.'));
       }
       if (!horaFin({ horaIni: ini, sesiones: sesiones }, duracion)) return $error.html(alerta('La clase debe terminar antes de medianoche.'));
-      var estorbo = choque(n, minutos(ini), minutos(ini) + sesiones * duracion);
+      var estorbo = choque(n, minutos(ini), minutos(ini) + sesiones * duracion, estado.bloqueEditado);
       if (estorbo) return $error.html(alerta('Se traslapa con ' + estorbo.texto + ' (' + horaDesdeMinutos(estorbo.ini) + ' – ' + horaDesdeMinutos(estorbo.fin) + ').'));
 
       // Se guarda al aplicar; si la API rechaza, el modal sigue abierto con su mensaje
-      var nuevo = $.extend({}, estado.borrador);
-      nuevo[n] = { horaIni: hora(ini), sesiones: sesiones };
+      // Cambia la clase que se editó o agrega una más al día
+      var nuevo = copiaBorrador(), clase = { horaIni: hora(ini), sesiones: sesiones };
+      nuevo[n] = nuevo[n] || [];
+      if (estado.bloqueEditado !== null) nuevo[n][estado.bloqueEditado] = clase;
+      else nuevo[n].push(clase);
+      ordenarBloques(nuevo[n]);
       var $boton = $(this).find('[type="submit"]');
       bloquear($boton, true);
       $error.empty();
@@ -1464,18 +1626,23 @@ $jsonOpciones = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_
       });
     });
 
-    // Quitar un día borra sus sesiones, así que pide confirmación; el modal del día se cierra antes de abrir la confirmación
+    // Quitar una clase borra sus sesiones, así que pide confirmación; el modal del día se cierra antes de abrir la confirmación.
+    // Solo se quita la clase abierta: las demás de ese día se conservan
     $('#ofa-dia-quitar').on('click', function () {
-      var n = estado.diaEditado, fila = filaSeleccionada();
-      var nuevo = $.extend({}, estado.borrador);
-      delete nuevo[n];
-      var ultimo = !ORDEN_DIAS.some(function (x) { return nuevo[x]; });
+      var n = estado.diaEditado, indice = estado.bloqueEditado, fila = filaSeleccionada();
+      var quitada = bloquesDia(n)[indice];
+      if (!quitada) return;
+      var nuevo = copiaBorrador();
+      nuevo[n].splice(indice, 1);
+      if (!nuevo[n].length) delete nuevo[n];
+      var ultimo = !tieneClases(nuevo);
+      var horas = horaDesdeMinutos(minutos(quitada.horaIni)) + ' – ' + horaFin(quitada, fila.duracionSesion);
 
       $('#ofa-modal-dia').one('hidden.bs.modal', function () {
         confirmar('Quitar la clase del ' + DIAS[n],
-          'Se borrarán las sesiones no impartidas del ' + DIAS[n] + ' de ' + fila.idAsignatura + ' (' + fila.grupo + ') dentro del periodo. Esta acción no se puede deshacer.',
-          '<span>' + (ultimo ? 'Era el único día con clase' : 'Se conserva') + '</span><span style="font-weight:500">'
-            + (ultimo ? 'La materia se queda sin horario; las sesiones impartidas se conservan' : 'Las demás clases, las sesiones impartidas y las que estén fuera del periodo') + '</span>',
+          'Se borrarán las sesiones no impartidas del ' + DIAS[n] + ' de ' + horas + ' de ' + fila.idAsignatura + ' (' + fila.grupo + ') dentro del periodo. Esta acción no se puede deshacer.',
+          '<span>' + (ultimo ? 'Era la única clase' : 'Se conserva') + '</span><span class="ofa-resumen-valor">'
+            + (ultimo ? 'La materia se queda sin horario; las sesiones impartidas se conservan' : 'Las demás clases (también las de ese día), las sesiones impartidas y las que estén fuera del periodo') + '</span>',
           function () { return guardarHorario(nuevo); });
       });
       modalDia.hide();
@@ -1483,5 +1650,177 @@ $jsonOpciones = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_
 
     pintarTabla();
     pintarDetalle();
+    // El nombre e imagen del logotipo del acta salen del catálogo: al llegar, se repinta si ya hay acta abierta
+    cargarLogos().done(function () {
+      if (estado.acta) $('#ofa-logo-actual').html(logoActual(estado.acta.logoSep));
+    });
+
+    // ---------- Imprimir documentos (pase de lista y acta de examen en lote) ----------
+    // Filtros propios del modal: arrancan con los de la pantalla y se pueden cambiar sin tocarla
+
+    var imp = { filas: [], pedido: 0 };
+    var $imp = $('#ofa-form-imprimir');
+    var DOCUMENTOS = { paseslista: 'Pase de lista', actas: 'Acta de examen' };
+
+    function impError(mensaje) {
+      $imp.find('.ofa-error').html(mensaje ? alerta(mensaje) : '');
+    }
+
+    function abrirImprimir() {
+      impError('');
+      $('#ofa-imp-listos').empty();
+      // Nivel, periodo y carrera: mismas opciones y valores que la pantalla
+      $.each(['nivel', 'periodo', 'carrera'], function (_, f) {
+        $('#ofa-imp-' + f).html($('#ofa-' + f).html()).val($('#ofa-' + f).val() || '');
+      });
+      $('#ofa-imp-periodo').prop('disabled', !$('#ofa-imp-nivel').val() || $('#ofa-imp-periodo option').length <= 1);
+      $('#ofa-imp-carrera').prop('disabled', !$('#ofa-imp-nivel').val());
+      imp.filas = estado.filas.slice();
+      impLocales($('#ofa-turno').val(), $('#ofa-semestre').val(), $('#ofa-grupo').val());
+      modalImprimir.show();
+    }
+
+    function impCambiarNivel() {
+      var idNivel = $('#ofa-imp-nivel').val();
+      imp.filas = [];
+      llenarSelect($('#ofa-imp-periodo'), [], 'Selecciona un periodo');
+      llenarSelect($('#ofa-imp-carrera'), [], 'Selecciona una carrera');
+      $('#ofa-imp-periodo, #ofa-imp-carrera').prop('disabled', true);
+      impLocales();
+      if (!idNivel) return;
+
+      llenarSelect($('#ofa-imp-carrera'), $.map(CARRERAS.filter(function (c) {
+        return String(c.idNivel) === idNivel && Number(c.activo) === 1;
+      }), function (c) {
+        return { valor: c.idCarrera, texto: limpio(c.descripcion) };
+      }), 'Selecciona una carrera');
+      $('#ofa-imp-carrera').prop('disabled', false);
+
+      api('GET', '/periodos/' + encodeURIComponent(idNivel)).done(function (r) {
+        if ($('#ofa-imp-nivel').val() !== idNivel) return;
+        var periodos = ((r && (r.periodos || r.$periodos)) || []).filter(function (p) {
+          return Number(p.activo) === 1;
+        }).sort(function (a, b) { return b.idPeriodo - a.idPeriodo; });
+        llenarSelect($('#ofa-imp-periodo'), $.map(periodos, function (p) {
+          return { valor: p.idPeriodo, texto: p.idPeriodo + ' - ' + limpio(p.descripcion) };
+        }), periodos.length ? 'Selecciona un periodo' : 'Sin periodo activo', periodos.length ? periodos[0].idPeriodo : '');
+        $('#ofa-imp-periodo').prop('disabled', periodos.length <= 1);
+        impCargarOferta();
+      }).fail(impError);
+    }
+
+    // La oferta da los turnos, grados y secciones que existen para nivel, periodo y carrera
+    function impCargarOferta() {
+      var ids = [$('#ofa-imp-nivel').val(), $('#ofa-imp-periodo').val(), $('#ofa-imp-carrera').val()];
+      var pedido = ++imp.pedido;
+      imp.filas = [];
+      impLocales();
+      if (ids.some(function (v) { return !v; })) return;
+
+      $('#ofa-imp-total').text('Cargando grupos…');
+      api('GET', '/grupos/oferta/' + ids.map(encodeURIComponent).join('/')).done(function (r) {
+        if (pedido !== imp.pedido) return; // Llegó tarde: ya se cambiaron los filtros
+        imp.filas = (r && r.grupos) || [];
+        impLocales();
+      }).fail(function (mensaje) {
+        if (pedido === imp.pedido) { impError(mensaje); $('#ofa-imp-total').text(''); }
+      });
+    }
+
+    // Turno, grado y sección en cascada. El turno es obligatorio (sin "Todos"), como en la pantalla;
+    // grado y sección sí permiten "Todos"
+    function impLocales(turno, semestre, grupo) {
+      if (turno === undefined) turno = $('#ofa-imp-turno').val();
+      if (semestre === undefined) semestre = $('#ofa-imp-semestre').val();
+      if (grupo === undefined) grupo = $('#ofa-imp-grupo').val();
+
+      var turnos = distintos(imp.filas, 'idTurno', function (f) { return f.turno || f.idTurno; }, true);
+      if (!turno && turnos.length === 1) turno = String(turnos[0].valor); // Con un solo turno se elige solo
+      llenarSelect($('#ofa-imp-turno'), turnos, 'Selecciona un turno', turno);
+      turno = $('#ofa-imp-turno').val();
+      var porTurno = turno ? imp.filas.filter(function (f) { return String(f.idTurno) === turno; }) : [];
+
+      llenarSelect($('#ofa-imp-semestre'), distintos(porTurno, 'semestre'), 'Todos', semestre);
+      semestre = $('#ofa-imp-semestre').val();
+      var porSemestre = porTurno.filter(function (f) { return !semestre || String(f.semestre) === semestre; });
+
+      llenarSelect($('#ofa-imp-grupo'), distintos(porSemestre, 'grupo'), 'Todos', grupo);
+      $('#ofa-imp-turno').prop('disabled', !imp.filas.length);
+      // Grado y sección dependen del turno
+      $('#ofa-imp-semestre, #ofa-imp-grupo').prop('disabled', !turno);
+      impTotal();
+    }
+
+    // Cuántas hojas saldrán: grupos + asignaturas con inscritos
+    function impTotal() {
+      var listo = $('#ofa-imp-nivel').val() && $('#ofa-imp-periodo').val() && $('#ofa-imp-carrera').val();
+      var turno = $('#ofa-imp-turno').val();
+      var hojas = impFiltradas().filter(function (f) { return f.inscritos > 0; }).length;
+      $('#ofa-imp-total').text(!listo ? 'Elige nivel, periodo y carrera.'
+        : !imp.filas.length ? 'No hay grupos en la oferta para estos filtros.'
+        : !turno ? 'Elige el turno: es obligatorio para imprimir.'
+        : hojas ? 'Saldrán ' + hojas + (hojas === 1 ? ' hoja' : ' hojas') + ' (una por grupo y asignatura con alumnos inscritos).'
+        : 'Ningún grupo de estos filtros tiene alumnos inscritos.');
+      $('#ofa-imp-ok').prop('disabled', !listo || !turno || !hojas);
+    }
+
+    function impFiltradas() {
+      var turno = $('#ofa-imp-turno').val(), semestre = $('#ofa-imp-semestre').val(), grupo = $('#ofa-imp-grupo').val();
+      if (!turno) return [];
+      return imp.filas.filter(function (f) {
+        return String(f.idTurno) === turno
+          && (!semestre || String(f.semestre) === semestre)
+          && (!grupo || f.grupo === grupo);
+      });
+    }
+
+    function imprimirDocumentos(e) {
+      e.preventDefault();
+      impError('');
+      // Un solo documento por impresión: pase de lista o acta de examen
+      var doc = $imp.find('input[name="ofa-imp-doc"]:checked').val();
+      if (!$('#ofa-imp-nivel').val() || !$('#ofa-imp-periodo').val() || !$('#ofa-imp-carrera').val() || !$('#ofa-imp-turno').val()) {
+        impError('Elige nivel, periodo, carrera y turno: son obligatorios.');
+        return;
+      }
+      if (!DOCUMENTOS[doc]) {
+        impError('Elige el documento: pase de lista o acta de examen.');
+        return;
+      }
+
+      // Grado y sección solo se mandan si se eligieron; "Todos" no se manda
+      var datos = { nivel: Number($('#ofa-imp-nivel').val()), periodo: Number($('#ofa-imp-periodo').val()), carrera: Number($('#ofa-imp-carrera').val()), turno: Number($('#ofa-imp-turno').val()) };
+      if ($('#ofa-imp-semestre').val()) datos.semestre = Number($('#ofa-imp-semestre').val());
+      if ($('#ofa-imp-grupo').val()) datos.grupo = $('#ofa-imp-grupo').val();
+
+      var $boton = $('#ofa-imp-ok');
+      bloquear($boton, true);
+      $('#ofa-imp-listos').html('<div class="ofa-ayuda">Generando ' + escapar(DOCUMENTOS[doc].toLowerCase()) + '…</div>');
+
+      api('POST', '/imprimedocumentos/' + doc, datos).done(function (r) {
+        // La API regresa la liga del PDF en "message"
+        var liga = r && r.message;
+        if (!/^https?:\/\//i.test(String(liga || ''))) {
+          $('#ofa-imp-listos').empty();
+          impError(DOCUMENTOS[doc] + ': no se recibió la liga del PDF.');
+          return;
+        }
+        // El PDF se ve aquí mismo; el visor del navegador trae imprimir y descargar
+        $('#ofa-imp-listos').html('<div class="ofa-listo"><span><i class="bi bi-check2-circle"></i> ' + escapar(DOCUMENTOS[doc]) + ' listo</span></div>'
+          + '<iframe class="ofa-visor" title="' + escapar(DOCUMENTOS[doc]) + '" src="' + escapar(liga) + '"></iframe>');
+      }).fail(function (mensaje) {
+        $('#ofa-imp-listos').empty();
+        impError(DOCUMENTOS[doc] + ': ' + mensaje);
+      }).always(function () {
+        bloquear($boton, false);
+      });
+    }
+
+    $('#ofa-btn-imprimir').on('click', abrirImprimir);
+    $('#ofa-imp-nivel').on('change', impCambiarNivel);
+    $('#ofa-imp-periodo, #ofa-imp-carrera').on('change', impCargarOferta);
+    $('#ofa-imp-turno, #ofa-imp-semestre, #ofa-imp-grupo').on('change', function () { $('#ofa-imp-listos').empty(); impLocales(); });
+    $imp.on('change', 'input[name="ofa-imp-doc"]', function () { $('#ofa-imp-listos').empty(); });
+    $imp.on('submit', imprimirDocumentos);
   })();
   </script>

@@ -49,6 +49,12 @@ class OfertaAsignaturasApiTest extends TestCase
             $table->tinyInteger('day');
             $table->tinyInteger('impartido')->nullable();
         });
+        Schema::create('logotipos', function (Blueprint $table) {
+            $table->increments('idLogotipo');
+            $table->string('descripcion');
+            $table->string('archivo')->unique();
+            $table->tinyInteger('activo')->default(1);
+        });
         Schema::create('formato', function (Blueprint $table) {
             $table->integer('idFormato');
             $table->string('nombre');
@@ -90,6 +96,11 @@ class OfertaAsignaturasApiTest extends TestCase
             $table->integer('idTurno');
             $table->string('descripcion');
         });
+        // GET /duracionsesion une con nivel para mostrar su descripción
+        Schema::create('nivel', function (Blueprint $table) {
+            $table->unsignedInteger('idNivel');
+            $table->string('descripcion', 40)->nullable();
+        });
         Schema::create('defaultTurno', function (Blueprint $table) {
             $table->integer('idTurno');
             $table->time('horaInicio');
@@ -109,7 +120,6 @@ class OfertaAsignaturasApiTest extends TestCase
             $table->string('diaSemana');
             $table->time('horaInicio');
             $table->time('horaFin');
-            $table->integer('idNivel')->nullable();
         });
         Schema::create('detasignatura', function (Blueprint $table) {
             $table->string('idAsignatura');
@@ -187,6 +197,14 @@ class OfertaAsignaturasApiTest extends TestCase
         $this->assertSame('LOPEZ RUIZ ANA', $primero['profesor']);
         $this->assertTrue($primero['horarioCapturado']);
         $this->assertFalse($primero['actaCompleta']);
+
+        // Completa solo con todos los datos del acta, logotipo incluido (igual que la impresión)
+        $acta = ['uidProfesor' => 10, 'uidSecretario' => 11, 'uidPresidente' => 10, 'uidSupervisor' => 12,
+                 'fechaIni' => '2026-12-14', 'horaIni' => '08:00', 'horaFin' => '10:00', 'logoSep' => null];
+        DB::table('grupos')->where('gruposec', 1)->update($acta);
+        $this->assertFalse($this->getJson('/api/grupos/oferta/5/112/6')->json('grupos.0.actaCompleta'));
+        DB::table('grupos')->where('gruposec', 1)->update(['logoSep' => 'LOGOSEP05']);
+        $this->assertTrue($this->getJson('/api/grupos/oferta/5/112/6')->json('grupos.0.actaCompleta'));
 
         $this->getJson('/api/grupos/oferta/5/112/6?idTurno=2')
             ->assertOk()->assertJsonCount(1, 'grupos')->assertJsonPath('grupos.0.gruposec', 2);
@@ -533,10 +551,20 @@ class OfertaAsignaturasApiTest extends TestCase
 
     public function test_logotipo_solo_cambia_el_logo_del_grupo(): void
     {
+        DB::table('logotipos')->insert([
+            ['descripcion' => 'LOGO 05', 'archivo' => 'LOGOSEP05', 'activo' => 1],
+            ['descripcion' => 'LOGO 06', 'archivo' => 'LOGOSEP06', 'activo' => 0],
+        ]);
         $this->putJson('/api/grupos/logotipo/1', [])->assertStatus(400);
+        $this->putJson('/api/grupos/logotipo/1', ['logoSep' => 'NO-EXISTE'])->assertStatus(400);
+        // Uno inactivo no se puede elegir
+        $this->putJson('/api/grupos/logotipo/1', ['logoSep' => 'LOGOSEP06'])->assertStatus(400);
         $this->putJson('/api/grupos/logotipo/1', ['logoSep' => 'LOGOSEP05'])->assertOk();
         $this->assertSame('LOGOSEP05', DB::table('grupos')->where('gruposec', 1)->value('logoSep'));
         $this->assertNull(DB::table('grupos')->where('gruposec', 2)->value('logoSep'));
+        // El que ya tiene el grupo se conserva aunque se desactive
+        DB::table('logotipos')->where('archivo', 'LOGOSEP05')->update(['activo' => 0]);
+        $this->putJson('/api/grupos/logotipo/1', ['logoSep' => 'LOGOSEP05'])->assertOk();
     }
 
     public function test_eliminar_bloquea_con_inscritos_y_borra_el_horario(): void
@@ -602,50 +630,41 @@ class OfertaAsignaturasApiTest extends TestCase
         return $this->postJson('/api/horarios/vista-previa', ['grupoSec' => 1, 'dias' => [['day' => $dia, 'horaIni' => $horaIni, 'sesiones' => $sesiones]]]);
     }
 
-    public function test_horario_usa_los_dias_del_turno_del_nivel_del_grupo(): void
+    public function test_horario_usa_los_dias_del_turno_en_cualquier_nivel(): void
     {
-        // Los días generales (sin nivel) del matutino son lun-vie 07:00-14:00; licenciatura (5) tiene su propio
-        // horario: solo lunes y martes de 09:00 a 12:00
-        DB::table('dtlTurno')->insert([
-            ['idTurno' => 1, 'diaSemana' => '2', 'horaInicio' => '09:00:00', 'horaFin' => '12:00:00', 'idNivel' => 5],
-            ['idTurno' => 1, 'diaSemana' => '3', 'horaInicio' => '09:00:00', 'horaFin' => '12:00:00', 'idNivel' => 5],
-            // Otro nivel no debe influir en el grupo de licenciatura
-            ['idTurno' => 1, 'diaSemana' => '4', 'horaInicio' => '06:00:00', 'horaFin' => '22:00:00', 'idNivel' => 6],
-        ]);
+        // dtlTurno no tiene nivel: el matutino (lun-vie 07:00-14:00) aplica igual a licenciatura y a bachillerato
+        $this->previaGrupo1(4, '09:00', 1)->assertOk();
 
-        $this->previaGrupo1(2, '09:00', 1)->assertOk();
-        $this->previaGrupo1(2, '08:00', 1)->assertStatus(400)
-            ->assertJsonFragment(['message' => 'La clase del LUNES debe quedar entre 09:00 y 12:00, el horario del turno']);
-        // El miércoles solo existe en los generales y en maestría; licenciatura no lo tiene
-        $this->previaGrupo1(4, '09:00', 1)->assertStatus(400)
-            ->assertJsonFragment(['message' => 'El turno del grupo no tiene clases el MIÉRCOLES']);
-
-        // Un nivel sin días propios usa los generales
         $this->grupo(8, ['idNivel' => 4, 'grupo' => '01M1A']);
         DB::table('periodo')->insert(['idNivel' => 4, 'idPeriodo' => 112, 'fechaInicio' => '2026-08-03', 'fechaTermino' => '2026-08-16']);
         DB::table('duracionSesion')->insert(['idNivel' => 4, 'idTurno' => 1, 'duracion' => 50]);
-        $this->postJson('/api/horarios/vista-previa', ['grupoSec' => 8, 'dias' => [['day' => 4, 'horaIni' => '07:00', 'sesiones' => 1]]])->assertOk();
+        $previa8 = function ($dia, $horaIni) {
+            return $this->postJson('/api/horarios/vista-previa', ['grupoSec' => 8, 'dias' => [['day' => $dia, 'horaIni' => $horaIni, 'sesiones' => 1]]]);
+        };
+        $previa8(4, '07:00')->assertOk();
+        $previa8(2, '06:30')->assertStatus(400)
+            ->assertJsonFragment(['message' => 'La clase del LUNES debe quedar entre 07:00 y 14:00, el horario del turno']);
+        $previa8(7, '08:00')->assertStatus(400)
+            ->assertJsonFragment(['message' => 'El turno del grupo no tiene clases el SÁBADO']);
     }
 
-    public function test_turnos_detalles_por_nivel(): void
+    public function test_turnos_detalles_sin_nivel(): void
     {
-        DB::table('dtlTurno')->insert([
-            ['idTurno' => 1, 'diaSemana' => '2', 'horaInicio' => '09:00:00', 'horaFin' => '12:00:00', 'idNivel' => 5],
-            ['idTurno' => 1, 'diaSemana' => '2', 'horaInicio' => '06:30:00', 'horaFin' => '13:00:00', 'idNivel' => 6],
-        ]);
+        // Un registro viejo repetido en el mismo día se junta con el horario más amplio
+        DB::table('dtlTurno')->insert(['idTurno' => 1, 'diaSemana' => '2', 'horaInicio' => '06:30:00', 'horaFin' => '13:00:00']);
         $dias = function ($respuesta, $idTurno) {
             $turno = collect($respuesta->json('turnos'))->firstWhere('idTurno', $idTurno);
-            return collect($turno['diasTurno'])->map(function ($d) { return $d['diaSemana'].' '.substr($d['horaInicio'], 0, 5).'-'.substr($d['horaFin'], 0, 5).' '.json_encode($d['idNivel']); })->all();
+            return collect($turno['diasTurno'])->map(function ($d) {
+                $this->assertArrayNotHasKey('idNivel', $d);
+                return $d['diaSemana'].' '.substr($d['horaInicio'], 0, 5).'-'.substr($d['horaFin'], 0, 5);
+            })->all();
         };
 
-        // Licenciatura: solo su lunes
-        $this->assertSame(['2 09:00-12:00 5'], $dias($this->getJson('/api/turnos/detalles?idNivel=5')->assertOk(), 1));
-        // Bachillerato no tiene propios: los generales
-        $this->assertCount(5, $dias($this->getJson('/api/turnos/detalles?idNivel=4'), 1));
-        // Sin nivel: un registro por día con el horario más amplio entre niveles
-        $sinNivel = $dias($this->getJson('/api/turnos/detalles'), 1);
+        $sinNivel = $dias($this->getJson('/api/turnos/detalles')->assertOk(), 1);
         $this->assertCount(5, $sinNivel);
-        $this->assertSame('2 06:30-14:00 null', $sinNivel[0]);
+        $this->assertSame('2 06:30-14:00', $sinNivel[0]);
+        // ?idNivel ya no cambia el resultado
+        $this->assertSame($sinNivel, $dias($this->getJson('/api/turnos/detalles?idNivel=5'), 1));
     }
 
     public function test_horario_no_ocupa_bloques_del_turno(): void
@@ -746,5 +765,98 @@ class OfertaAsignaturasApiTest extends TestCase
         $this->getJson('/api/asignaturas/oferta/5/112/6')
             ->assertOk()
             ->assertJsonPath('asignaturas.0.idAsignatura', 'LIAE05.I');
+    }
+
+    private function recesoMatutino()
+    {
+        DB::table('tipoBloque')->insert(['idTipoBloque' => 1, 'descripcion' => 'RECESO', 'color' => '#FFFF00', 'activo' => 1]);
+        DB::table('defaultTurno')->insert(['idTurno' => 1, 'horaInicio' => '09:40:00', 'idTipoBloque' => 1, 'horaFin' => '10:00:00', 'activo' => 1]);
+    }
+
+    public function test_horario_permite_varios_bloques_el_mismo_dia(): void
+    {
+        $this->recesoMatutino();
+
+        // Antes y después del receso, capturados en desorden
+        $this->postJson('/api/horarios/create', ['grupoSec' => 1, 'dias' => [
+            ['day' => 2, 'horaIni' => '10:00', 'sesiones' => 1],
+            ['day' => 2, 'horaIni' => '08:50', 'sesiones' => 1],
+            ['day' => 4, 'horaIni' => '07:00', 'sesiones' => 2],
+        ]])->assertOk()->assertJsonPath('horario.total', 6);
+
+        // Dos lunes con dos bloques cada uno y dos miércoles con uno
+        $this->assertSame(
+            ['2026-08-03 08:50:00', '2026-08-03 10:00:00'],
+            DB::table('horarios')->where('grupoSec', 1)->where('fechaIni', 'like', '2026-08-03%')->orderBy('fechaIni')->pluck('fechaIni')->all()
+        );
+
+        // El resumen repite el día, ordenado por hora
+        $dias = collect($this->getJson('/api/horarios/1')->assertOk()->json('horario.dias'))
+            ->map(function ($d) { return $d['day'].' '.$d['horaIni'].'-'.$d['horaFin'].' '.$d['sesiones']; })->all();
+        $this->assertSame(['2 08:50-09:40 1', '2 10:00-10:50 1', '4 07:00-08:40 2'], $dias);
+    }
+
+    public function test_bloques_del_mismo_dia_no_se_enciman(): void
+    {
+        $previa = function (array $dias) {
+            return $this->postJson('/api/horarios/vista-previa', ['grupoSec' => 1, 'dias' => $dias]);
+        };
+
+        // 08:00-09:40 y 09:00-09:50 se enciman
+        $previa([['day' => 2, 'horaIni' => '08:00', 'sesiones' => 2], ['day' => 2, 'horaIni' => '09:00', 'sesiones' => 1]])
+            ->assertStatus(400)
+            ->assertJsonFragment(['message' => 'Las clases del LUNES se enciman: 08:00 - 09:40 y 09:00 - 09:50']);
+
+        // Pegados (uno termina cuando empieza el otro) sí se permiten
+        $previa([['day' => 2, 'horaIni' => '08:00', 'sesiones' => 1], ['day' => 2, 'horaIni' => '08:50', 'sesiones' => 1]])
+            ->assertOk()->assertJsonCount(4, 'sesiones');
+
+        // Cada bloque se valida contra el turno por separado
+        $previa([['day' => 2, 'horaIni' => '08:00', 'sesiones' => 1], ['day' => 2, 'horaIni' => '13:30', 'sesiones' => 1]])
+            ->assertStatus(400);
+        $this->assertSame(0, DB::table('horarios')->count());
+    }
+
+    public function test_varios_bloques_conservan_las_sesiones_impartidas(): void
+    {
+        $this->recesoMatutino();
+        $dosBloques = ['dias' => [['day' => 2, 'horaIni' => '08:50', 'sesiones' => 1], ['day' => 2, 'horaIni' => '10:00', 'sesiones' => 1]]];
+        $this->postJson('/api/horarios/create', ['grupoSec' => 1] + $dosBloques)->assertOk();
+        DB::table('horarios')->where('fechaIni', '2026-08-03 08:50:00')->update(['impartido' => 1]);
+
+        // Guardar de nuevo: el 03/08 conserva la impartida y vuelve a tener su otro bloque, sin duplicar
+        $this->putJson('/api/horarios/1', $dosBloques)->assertOk();
+        $lunes = function () {
+            return DB::table('horarios')->where('grupoSec', 1)->where('fechaIni', 'like', '2026-08-03%')->orderBy('fechaIni')
+                ->get(['fechaIni', 'impartido'])->map(function ($s) { return substr($s->fechaIni, 11, 5).' '.(int) $s->impartido; })->all();
+        };
+        $this->assertSame(['08:50 1', '10:00 0'], $lunes());
+        $this->assertSame(4, DB::table('horarios')->where('grupoSec', 1)->count());
+
+        // Con un solo bloque, la fecha impartida queda como estaba (un bloque ya se dio)
+        $this->putJson('/api/horarios/1', ['dias' => [['day' => 2, 'horaIni' => '10:00', 'sesiones' => 1]]])->assertOk();
+        $this->assertSame(['08:50 1'], $lunes());
+        $this->assertSame(1, DB::table('horarios')->where('fechaIni', '2026-08-10 10:00:00')->count());
+        $this->assertSame(2, DB::table('horarios')->where('grupoSec', 1)->count());
+    }
+
+    public function test_ocupados_muestra_cada_bloque_de_las_otras_asignaturas(): void
+    {
+        DB::table('asignatura')->insert(['idAsignatura' => 'LIAE41.II', 'descripcion' => 'PROBLEMAS SOCIOECONOMICOS']);
+        $this->grupo(4, ['idAsignatura' => 'LIAE41.II']);
+        DB::table('horarios')->insert([
+            ['grupoSec' => 4, 'fechaIni' => '2026-08-10 08:00:00', 'fechaFin' => '2026-08-10 08:50:00', 'day' => 2],
+            ['grupoSec' => 4, 'fechaIni' => '2026-08-10 11:00:00', 'fechaFin' => '2026-08-10 11:50:00', 'day' => 2],
+            // Horario anterior en una fecha previa: no se muestra
+            ['grupoSec' => 4, 'fechaIni' => '2026-08-03 12:00:00', 'fechaFin' => '2026-08-03 12:50:00', 'day' => 2],
+        ]);
+
+        $horas = collect($this->getJson('/api/horarios/1')->json('horario.ocupados'))
+            ->map(function ($o) { return $o['day'].' '.$o['horaIni'].'-'.$o['horaFin']; })->all();
+        $this->assertSame(['2 08:00-08:50', '2 11:00-11:50'], $horas);
+
+        // Entre sus dos bloques cabe una clase; la que llega al segundo bloque no
+        $this->previaGrupo1(2, '08:50', 2)->assertOk();
+        $this->previaGrupo1(2, '10:30', 1)->assertStatus(400);
     }
 }

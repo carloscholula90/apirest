@@ -6,13 +6,33 @@ use Illuminate\Http\Request;
 use App\Http\Controllers\Api\serviciosGenerales\CustomTCPDSFormat;
 use App\Http\Controllers\Api\serviciosGenerales\CustomTCPDF; 
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Carbon\Carbon;
   
 class DocumentosController extends Controller{
 
-    public function obtenerDatosAlumnos($nivel,$carrera,$periodo,$asignatura=null,$grupo=null){
+    // Expresión del semestre (grado): el dígito después de la letra de turno en el grupo ('03D5A' -> 5)
+    private const SEMESTRE_SQL = "SUBSTRING(g.grupo, CASE WHEN LENGTH(g.grupo) = 4 THEN 3 ELSE 4 END, 1)";
+
+
+    // Carpeta del sitio con las imágenes de los logotipos del acta (la misma que usa la pantalla de oferta).
+    // Cada servidor puede cambiarla con siaweb.logos_url (SIAWEB_LOGOS_URL)
+    private const LOGOS_URL = 'https://siaweb.com.mx/secciones/img/logos/';
+
+    // Renglones del formato del acta y ancho de su tabla en mm (1 + 8.1 + 2.1 + 2.1 + 5.7 cm)
+    private const RENGLONES_ACTA = 27;
+    private const ANCHO_TABLA_ACTA = 190;
+
+    // Logotipos ya leídos en esta impresión, para no buscar el mismo en cada hoja
+    private $logosLeidos = [];
+
+    private const MESES = [1 => 'ENERO', 'FEBRERO', 'MARZO', 'ABRIL', 'MAYO', 'JUNIO', 'JULIO',
+                           'AGOSTO', 'SEPTIEMBRE', 'OCTUBRE', 'NOVIEMBRE', 'DICIEMBRE'];
+
+    public function obtenerDatosAlumnos($nivel,$carrera,$periodo,$asignatura=null,$grupo=null,$turno=null,$semestre=null){
         $resultsB = DB::table('grupos as g')
                         ->select(
                             'g.idNivel as NivelAcad',
@@ -23,7 +43,7 @@ class DocumentosController extends Controller{
                             'al.matricula',
                             'al.uid',
                             // El semestre es el digito despues de la letra de turno en el grupo ('03D5A' -> 5)
-                            DB::raw("SUBSTRING(g.grupo, CASE WHEN LENGTH(g.grupo) = 4 THEN 3 ELSE 4 END, 1) AS semestre"),
+                            DB::raw(self::SEMESTRE_SQL." AS semestre"),
                             'det.condocente as horas',
                             'pl.idModalidad as Modalidad',
                             'p.nombre as nombreProf',
@@ -50,9 +70,26 @@ class DocumentosController extends Controller{
                             'g.grupo as grupo',
                             'NSup.segundoApellido as Segundoapellidosup',
                             'pl.rvoe as rvoe',
+                            'pl.idPlan as idPlan',
                             'carrera.descripcion as carrera',
-                            DB::raw('CONLETRA(c.CF) as califConLetra'))
+                            DB::raw('CONLETRA(c.CF) as califConLetra'),
+                            // Datos del acta de examen
+                            'g.idTurno as idTurno',
+                            'g.fechaIni as fechaIni',
+                            'g.horaIni as horaIni',
+                            'g.horaFin as horaFin',
+                            'g.logoSep as logoSep',
+                            'g.uidProfesor as uidProfesor',
+                            'g.uidSecretario as uidSecretario',
+                            'g.uidPresidente as uidPresidente',
+                            'g.uidSupervisor as uidSupervisor',
+                            'per.descripcion as periodo',
+                            'm.descripcion as modalidad')
                                 ->join('asignatura as a', 'a.idAsignatura', '=', 'g.idAsignatura')
+                                ->leftJoin('periodo as per', function ($join) {
+                                        $join->on('per.idNivel', '=', 'g.idNivel')
+                                             ->on('per.idPeriodo', '=', 'g.idPeriodo');
+                                })
                                 // Los alumnos se toman de su inscripcion al grupo (ciclos) y no de
                                 // calificaciones, para que el pase de lista salga aunque todavia no
                                 // se hayan generado las calificaciones del grupo.
@@ -94,6 +131,7 @@ class DocumentosController extends Controller{
                                 ->leftJoin('persona as Npresi', 'Npresi.uid', '=', 'g.uidPresidente')
                                 ->leftJoin('turno as turno', 'turno.idTurno', '=', 'g.idTurno')
                                 ->leftJoin('persona as NSup', 'NSup.uid', '=', 'g.uidSupervisor')
+                                ->leftJoin('modalidad as m', 'm.idModalidad', '=', 'pl.idModalidad')
                                 ->where('pl.idNivel', '=',$nivel)
                                 ->where('pl.idCarrera', '=',$carrera)
                                 ->where('g.idNivel', $nivel)
@@ -107,14 +145,21 @@ class DocumentosController extends Controller{
                                     $query->where('g.idAsignatura', $asignatura);
                                 })
                                 ->when(!empty($grupo), function ($query) use ($grupo) {
-                                    $query->where('g.grupo', $grupo);
+                                    $query->where('g.grupo', trim($grupo));
+                                })
+                                ->when(!empty($turno), function ($query) use ($turno) {
+                                    $query->where('g.idTurno', $turno);
+                                })
+                                ->when(!empty($semestre), function ($query) use ($semestre) {
+                                    $query->whereRaw(self::SEMESTRE_SQL.' = ?', [(string) $semestre]);
                                 })
                                 ->where(function ($query) {
                                     $query->whereNull('g.inscritos')
                                           ->orWhere('g.inscritos', '<>', 0);
                                 })
-                                ->orderBy('g.idAsignatura')
+                                // Por grupo y luego asignatura: en lote salen juntas las listas de cada grupo
                                 ->orderBy('g.grupo')
+                                ->orderBy('g.idAsignatura')
                                 ->orderBy('Nal.primerApellido')
                                 ->orderBy('Nal.segundoApellido')
                                 ->orderBy('Nal.nombre')
@@ -209,227 +254,327 @@ class DocumentosController extends Controller{
 
     }
 
-    public function obtenerAlumnos(){
-        $resultsB = DB::table('grupos as g')
-                        ->select(
-                            'g.idNivel as NivelAcad',
-                            'g.idPeriodo as ciclo',
-                            'g.idAsignatura as ClaveAsig',
-                            'a.descripcion as NomAsig',
-                            'g.grupo as grupo',
-                            'al.matricula',
-                            'pl.idModalidad as Modalidad',
-                            'p.nombre as nombreProf',
-                            'p.primerApellido as PrimerApellidoProf',
-                            'p.segundoApellido as SegundoApellidoProf',
-                            'Nal.nombre as NombreAl',
-                            'Nal.primerApellido as PrimerApellidoAl',
-                            'Nal.segundoApellido as SegundoapellidoAl',
-                            'c.Parcial1 as Parcial1',
-                            'c.Parcial2 as Parcial2',
-                            'c.Parcial3 as Parcial3',
-                            'c.CF as califFinal',
-                            'g.idAsignatura as idAsignatura',
-                            'e.descripcion as TipoExamen',
-                            'Nsecre.nombre as Nombresecre',
-                            'Nsecre.primerApellido as PrimerApellidosecre',
-                            'Nsecre.segundoApellido as Segundoapellidosecre',
-                            'Npresi.nombre as NombrePresi',
-                            'Npresi.primerApellido as PrimerApellidoPresi',
-                            'Npresi.segundoApellido as SegundoapellidoPresi',
-                            'NSup.nombre as NombreSup',
-                            'NSup.primerApellido as PrimerApellidoSup',
-                            'g.grupo as grupo',
-                            'NSup.segundoApellido as Segundoapellidosup',
-                            'pl.rvoe as rvoe',
-                            DB::raw('CONLETRA(c.CF) as califConLetra'))
-                                ->join('asignatura as a', 'a.idAsignatura', '=', 'g.idAsignatura')
-                                ->join('calificaciones as c', 'c.grupoSec', '=', 'g.grupoSec')
-                                ->join('tipoExamen as e', 'e.idExamen', '=', 'c.idExamen')
-                                ->join('ciclos as cl', 'cl.indexCiclo', '=', 'c.indexCiclo')
-                                ->join('alumno as al', 'al.uid', '=', 'cl.uid')
-                                ->join('plan as pl', 'pl.idPlan', '=', 'al.idPlan')
-                                ->join('persona as Nal', 'Nal.uid', '=', 'cl.uid')
-                                ->leftJoin('persona as p', 'p.uid', '=', 'g.uidProfesor')
-                                ->join('persona as Nsecre', 'Nsecre.uid', '=', 'g.uidSecretario')
-                                ->join('persona as Npresi', 'Npresi.uid', '=', 'g.uidPresidente')
-                                ->join('persona as NSup', 'NSup.uid', '=', 'g.uidSupervisor')
-                                ->where('pl.idNivel', '=',5)
-                                ->where('pl.idCarrera', '=',6)                              
-                                ->where('g.idNivel', 5)
-                                ->where('g.idPeriodo', 100)
-                                ->where('g.idAsignatura', 'UAE04.V')
-                                ->where('g.grupo', '06S5A')
-                                ->get();
+    // Acta de examen en lote: una página por grupo + asignatura que cumpla los filtros
+    // (los mismos del pase de lista). Firmantes: solo los guardados en el acta del grupo; los
+    // predeterminados de la pantalla (profesor, configuracionActas) no se imprimen hasta guardarlos.
+    public function generaActa(Request $request){
 
-                             
-      
-            
-            if ($resultsB->isEmpty())
-                return $resultsB;   
-            
-        return $resultsB->toArray();
-    }
-     
-    public function generaActa(){
+        $validator = $this->validaFiltrosImpresion($request);
 
-        $results = $this->obtenerAlumnos();
+        if ($validator->fails())
+            return $this->returnEstatus('Error en la validación de los datos',400,$validator->errors());
+
+        $results = $this->alumnosPorFiltros($request);
+
+        if (empty($results))
+            return $this->returnEstatus('No hay alumnos inscritos con los filtros seleccionados', 404, null);
+
+        $paginas = $this->agrupaPorGrupoAsignatura($results);
+
+        $nombres = $this->nombresFirmantes($results);
+
         $orientation='P';
         $size='letter';
         $nameReport='actaDeExamen'.'_'.mt_rand(100, 999).'.pdf';
-        // Crear una nueva instancia de CustomTCPDF (extendido de TCPDF)
-        $pdf = new CustomTCPDSFormat($orientation, PDF_UNIT, $size, true, 'UTF-8', false);       
+        $pdf = new CustomTCPDSFormat($orientation, PDF_UNIT, $size, true, 'UTF-8', false);
         $pdf->SetCreator(PDF_CREATOR);
-        $pdf->SetAuthor('SIAWEB');          
-        // Establecer márgenes y auto-rotura de página
-        $pdf->SetMargins(10, 4, 16); // Margenes 
+        $pdf->SetAuthor('SIAWEB');
+        $pdf->SetMargins(10, 4, 16);
         $pdf->SetAutoPageBreak(FALSE, 0);
-        $pdf->AddPage();
-        $imageUrl = 'https://pruebas.siaweb.com.mx/images/logos/logoSEP05.png';
-        $imageUrl2 = 'https://pruebas.siaweb.com.mx/images/logos/LogoUAE.png';
-        $pdf->Image($imageUrl2, 160, 3, 30);    
-        $pdf->Image($imageUrl, 10, 5, 35);
 
-        if (!empty($results)) {
-                // Generar la tabla HTML para los datos
-                $html2 = '<table border="0" cellpadding="1">  
-                    <tr>
-                        <td style="width: 5cm; height: 2cm;"></td>               
-                        <td style="width: 9cm; font-family: Arial; font-size: 8pt; font-weight: bold; text-align: center; vertical-align: middle;">
-                                                            SECRETARÍA DE EDUCACIÓN DEL ESTADO<br>
-                                                    SUBSECRETARÍA DE EDUCACIÓN SUPERIOR<br>
-                                                    DIRECCION DE EDUCACIÓN SUPERIOR PARTICULAR<br>
-                                                    UNIVERSIDAD ALVA EDISON<br>
-                                                    21MSU1022U</td>
-                <td></td>    
-            </tr>
+        foreach ($paginas as $alumnos) {
+            $pdf->AddPage();
+            // Imágenes del servidor (las ligas de pruebas.siaweb.com.mx/images/logos ya no existen)
+            // Escudo UAE en una caja de la misma altura que el logotipo del grupo (20 mm), pegado al margen derecho
+            if (is_file(public_path('images/LogoUAE.png')))
+                $pdf->Image(public_path('images/LogoUAE.png'), 165, 5, 35, 20, '', '', '', false, 300, '', false, false, 0, 'RT');
+            // Logotipo elegido en el acta del grupo (grupos.logoSep), arriba a la izquierda
+            $this->dibujaLogoGrupo($pdf, $alumnos[0]->logoSep, 10, 5, 35, 20, 'LT');
+            // Acta sin todos sus datos capturados: marca de agua debajo del contenido y la lista de lo que falta
+            $faltantes = $this->faltantesActa($alumnos[0]);
+            if ($faltantes)
+                $this->marcaAguaActa($pdf, $faltantes);
+
+            $partes = $this->htmlActa($alumnos, $nombres);
+            $pdf->writeHTML($partes['tabla'], false, false, true, false, '');
+
+            // Los renglones sin alumno se cancelan con una diagonal: de la esquina superior izquierda del
+            // primero a la esquina inferior derecha del último, como en el formato impreso
+            if ($partes['vacios'] !== '') {
+                $inicio = $pdf->GetY();
+                $pdf->writeHTML($partes['vacios'], false, false, true, false, '');
+                $izquierda = $pdf->getMargins()['left'];
+                $pdf->SetLineWidth(0.3);
+                $pdf->Line($izquierda, $inicio, $izquierda + self::ANCHO_TABLA_ACTA, $pdf->GetY());
+            }
+
+            $pdf->writeHTML($partes['pie'], true, false, true, false, '');
+        }
+
+        $filePath = storage_path('app/public/'.$nameReport);
+        $pdf->Output($filePath, 'F');
+
+        // La respuesta tiene la misma forma que el pase de lista: la liga del PDF en "message"
+        if (file_exists($filePath))
+            return $this->returnEstatus(config('siaweb.reportes_url').$nameReport, 200, null);
+
+        return $this->returnEstatus('Error al generar el reporte', 500, null);
+    }
+
+    private function htmlActa(array $alumnos, array $nombres)
+    {
+        $g = $alumnos[0];
+        $e = function ($texto) { return htmlspecialchars(trim((string) $texto), ENT_QUOTES, 'UTF-8'); };
+
+        // RVOE, modalidad y carrera vienen del plan de estudios (alumno.idPlan -> plan). Si el grupo
+        // mezcla planes, se usa el que tiene más alumnos inscritos
+        $plan = $this->planDelGrupo($alumnos);
+
+        $profesor = trim($g->PrimerApellidoProf.' '.$g->SegundoApellidoProf.' '.$g->nombreProf);
+        $examen = 'ORDINARIO';
+        foreach ($alumnos as $row) {
+            if (!empty($row->TipoExamen)) { $examen = $row->TipoExamen; break; }
+        }
+
+        // Fecha y horas del acta capturadas en la oferta (grupos.fechaIni, horaIni, horaFin)
+        $fecha = $g->fechaIni ? Carbon::parse($g->fechaIni) : null;
+        $fechaCorta = $fecha ? $fecha->format('d/m/Y') : '';
+        $dia = $fecha ? $fecha->day.' de '.self::MESES[$fecha->month].' de '.$fecha->year : '____ de ____________ de ______';
+        $horaIni = $g->horaIni ? substr($g->horaIni, 0, 5) : '______';
+        $horaFin = $g->horaFin ? substr($g->horaFin, 0, 5) : '______';
+
+        $html = '<table border="0" cellpadding="1">
             <tr>
-                <td style="height: 1cm;"></td>               
-                <td style="font-family: Arial; font-size: 12pt; font-weight: bold; text-align: center; vertical-align: middle;">
-                                                    ACTA DE EXAMEN</td>
+                <td style="width: 5cm; height: 2cm;"></td>
+                <td style="width: 9cm; font-family: Arial; font-size: 8pt; font-weight: bold; text-align: center;">
+                    SECRETARÍA DE EDUCACIÓN DEL ESTADO<br>
+                    SUBSECRETARÍA DE EDUCACIÓN SUPERIOR<br>
+                    DIRECCION DE EDUCACIÓN SUPERIOR PARTICULAR<br>
+                    UNIVERSIDAD ALVA EDISON<br>
+                    21MSU1022U</td>
                 <td></td>
             </tr>
-            <tr>  
-                <td style="height: 2.5cm; font-size: 8pt;" colspan="2">CARRERA:<br>MODALIDAD EDUCATIVA: '.$results[0]->TipoExamen.'<br>EXAMEN: '.$results[0]->TipoExamen.'<br>ASIGNATURA: '.$results[0]->idAsignatura.'<br>DOCENTE DE LA ASIGNATURA: '
-                            .$results[0]->nombreProf.' '.$results[0]->PrimerApellidoProf.' '.$results[0]->SegundoApellidoProf.' '.'</td>
-                <td style="font-family: Arial; font-size: 8pt; vertical-align: middle;">
-                                                        RVOE: '.$results[0]->rvoe.'<br>
-                                                        FECHA: '.'<br>
-                                                        CICLO ESCOLAR: '.$results[0]->grupo.'<br>
-                                                        SEMESTRE: '.'<br>
-                                                        GRUPO: '.$results[0]->grupo.'</td>
-            </tr>
-            <tr>   
-                <td style="height: 2cm; font-size: 10pt;" colspan="3">El dia de '.$results[0]->grupo.' de '.$results[0]->grupo.' a las '.$results[0]->grupo.' horas, se reunio el H. Jurado del Examen y procedio a efectuar las pruebas correspondientes, sustentadas por '.$results[0]->grupo.' alumnos obteniendo cada uno de ellos, la calificacion que a continuacion se asienta.</td>
-            </tr>';        
-        $html2 .= '</table>';
-        $html2 .= '<table border="0.5" cellpadding="0" style="font-size: 8pt; vertical-align: middle; text-align: center; line-height: .5cm;">  
             <tr>
-                <td style="height: .5cm; width: 1cm;" rowspan="2">N/P</td>
-                <td style="width: 8.1cm;" rowspan="2">Apellido parterno, Apellido materno y Nombre(s)</td>
+                <td style="height: 1cm;"></td>
+                <td style="font-family: Arial; font-size: 12pt; font-weight: bold; text-align: center;">ACTA DE EXAMEN</td>
+                <td></td>
+            </tr>
+            <tr>
+                <td style="width: 11cm; height: 2.5cm; font-size: 8pt;" colspan="2">CARRERA: '.$e($plan->carrera).'<br>MODALIDAD EDUCATIVA: '.$e($plan->modalidad).'<br>EXAMEN: '.$e($examen).'<br>ASIGNATURA: '.$e($g->idAsignatura).' - '.$e($g->NomAsig).'<br>DOCENTE DE LA ASIGNATURA: '.$e($profesor).'</td>
+                <td style="width: 8cm; font-family: Arial; font-size: 8pt;">RVOE: '.$e($plan->rvoe).'<br>FECHA: '.$fechaCorta.'<br>CICLO ESCOLAR: '.$e($g->periodo).'<br>SEMESTRE: '.$e($g->semestre).'<br>GRUPO: '.$e($g->grupo).'</td>
+            </tr>
+            <tr>
+                <td style="width: 19cm; height: 2cm; font-size: 10pt;" colspan="3">El día '.$dia.' a las '.$horaIni.' horas, se reunió el H. Jurado del Examen y procedió a efectuar las pruebas correspondientes, sustentadas por '.count($alumnos).' alumnos obteniendo cada uno de ellos, la calificación que a continuación se asienta.</td>
+            </tr>
+        </table>';
+
+        $html .= '<table border="0.5" cellpadding="0" style="font-size: 8pt; text-align: center; line-height: .5cm;">
+            <tr>
+                <td style="width: 1cm;" rowspan="2">N/P</td>
+                <td style="width: 8.1cm;" rowspan="2">Apellido paterno, Apellido materno y Nombre(s)</td>
                 <td style="width: 4.2cm;" colspan="2">CALIFICACIÓN</td>
-                <td style="width: 5.7cm;" rowspan="2">OBSERVACIONES</td>    
+                <td style="width: 5.7cm;" rowspan="2">OBSERVACIONES</td>
             </tr>
-            <tr>    
-                <td style="height: .5cm; width: 2.1cm; text-align: center; vertical-align: middle;">NUMERO</td>
-                <td style="height: .5cm; width: 2.1cm; text-align: center; vertical-align: middle;">LETRA</td>      
-            </tr>
-        ';
-        $indexAct=1;
-        $indexAprobado=0;
-        $indexReprobado=0;
+            <tr>
+                <td style="width: 2.1cm;">NÚMERO</td>
+                <td style="width: 2.1cm;">LETRA</td>
+            </tr>';
 
-        foreach ($results as $index2 => $row) {     
-            $html2 .= '<tr><td>'.$indexAct.'</td><td style="text-align: left;">'.' '.$row->PrimerApellidoAl.' '.$row->SegundoapellidoAl.' '.$row->NombreAl.'</td><td>'.$row->califFinal.'</td><td>'.$row->califConLetra.'</td><td></td></tr>';
-            $indexAct++;
-            
-            if($row->califFinal>=7)
-                $indexAprobado++;
-            else $indexReprobado++;
+        $aprobados = 0;
+        $reprobados = 0;
+        $n = 0;
+
+        foreach ($alumnos as $row) {
+            $n++;
+            $tieneCalif = $row->califFinal !== null && $row->califFinal !== '';
+            $html .= '<tr><td>'.$n.'</td><td style="text-align: left;"> '.$e($row->PrimerApellidoAl.' '.$row->SegundoapellidoAl.' '.$row->NombreAl).'</td>'
+                .'<td>'.($tieneCalif ? $e($row->califFinal) : '').'</td><td>'.($tieneCalif ? $e($row->califConLetra) : '').'</td><td></td></tr>';
+
+            // Sin calificación capturada no cuenta como aprobado ni reprobado
+            if ($tieneCalif) {
+                if ($row->califFinal >= 7) $aprobados++;
+                else $reprobados++;
+            }
         }
 
-        for ($i = $indexAct; $i <= 27; $i++) 
-        $html2 .= '<tr><td>'.$i.'</td><td></td><td></td><td></td><td></td></tr>';
+        $html .= '</table>';
 
-        $html2 .= '</table>';
-
-        $html2 .= '<br><p style="font-size: 10pt;">Esta acta autoriza '.($indexAprobado+$indexReprobado).' sustentantes, con un total de '.$indexAprobado.' alumnos aprobados y '.$indexReprobado.' no aprobados.<br>';
-        $html2 .='El acto termino a las -- horas del dia y para constancia firman los miembros del H. Jurado</p>';
-
-        $html2 .= '<table border="0" style="font-size: 8pt; text-align: center; vertical-align: middle;">';
-        $html2 .= '<tr>
-                    <td style="width: 7cm; height: 1.5cm;"></td>
-                    <td style="width: 7cm;"></td>
-                    <td></td>
-                  </tr>';
-        $html2 .= '<tr>
-                    <td style="width: 7cm; text-align: center;">
-                        <hr style="width: 4cm; border: 1px solid black; margin: 0;">
-                    </td>
-                    <td style="width: 7cm; text-align: center;">
-                        <hr style="width: 4cm; border: 1px solid black; margin: 0;">
-                    </td>
-                    <td style="text-align: center;">
-                        <hr style="width: 4cm; border: 1px solid black; margin: 0;">
-                    </td>
-                </tr>';
-        $html2 .= '<tr>
-                    <td style="width: 4cm; text-align: center;">SECRETARIO</td>
-                    <td style="width: 9.3cm; text-align: center;">PRESIDENTE</td>
-                    <td style="text-align: center;">VOCAL</td>
-                </tr>';
-        $html2 .= '</table>';
-
-        
-        // Escribir la tabla en el PDF
-        $pdf->writeHTML($html2, true, false, true, false, '');
-        $filePath = storage_path('app/public/'.$nameReport);  // Ruta donde se guardará el archivo
-       
-        $pdf->Output($filePath, 'F');  // 'F' para guardar el archivo en el servidor
-    
-        // Ahora puedes verificar si el archivo se ha guardado correctamente en la ruta especificada.
-        if (file_exists($filePath)) {
-            return response()->json([
-                'status' => 200,  
-                'message' => config('siaweb.reportes_url').$nameReport // Puedes devolver la ruta para fines de depuración
-            ]);
-        } else {
-            return response()->json([
-                'status' => 500,
-                'message' => 'Error al generar el reporte'
-            ]);
+        // Renglones sin alumno hasta completar el formato (27 renglones), sin número, en una tabla aparte
+        // con las mismas columnas: así generaActa sabe dónde empiezan y terminan para cancelarlos con la diagonal
+        $vacios = '';
+        if ($n < self::RENGLONES_ACTA) {
+            $vacios = '<table border="0.5" cellpadding="0" style="font-size: 8pt; text-align: center; line-height: .5cm;">';
+            for ($i = $n + 1; $i <= self::RENGLONES_ACTA; $i++)
+                $vacios .= '<tr><td style="width: 1cm;">&nbsp;</td><td style="width: 8.1cm;"></td><td style="width: 2.1cm;"></td><td style="width: 2.1cm;"></td><td style="width: 5.7cm;"></td></tr>';
+            $vacios .= '</table>';
         }
-        } else {
-            return response()->json([
-                'status' => 500,
-                'message' => 'No existe el acta'
-            ]);
-        }   
+
+        $pie = '<br><p style="font-size: 10pt;">Esta acta autoriza '.count($alumnos).' sustentantes, con un total de '.$aprobados.' alumnos aprobados y '.$reprobados.' no aprobados.<br>';
+        $pie .= 'El acto terminó a las '.$horaFin.' horas del día y para constancia firman los miembros del H. Jurado</p>';
+
+        $firmante = function ($rol) use ($g, $nombres, $e) {
+            return $e($nombres[$this->uidFirmante($rol, $g)] ?? '');
+        };
+
+        $pie .= '<table border="0" style="font-size: 8pt; text-align: center;">
+            <tr><td style="width: 6.3cm; height: 1.5cm;"></td><td style="width: 6.3cm;"></td><td style="width: 6.3cm;"></td></tr>
+            <tr>
+                <td style="width: 6.3cm;">_______________________________<br>'.$firmante('secretario').'<br>SECRETARIO</td>
+                <td style="width: 6.3cm;">_______________________________<br>'.$firmante('presidente').'<br>PRESIDENTE</td>
+                <td style="width: 6.3cm;">_______________________________<br>'.$firmante('supervisor').'<br>VOCAL</td>
+            </tr>
+        </table>';
+
+        return ['tabla' => $html, 'vacios' => $vacios, 'pie' => $pie];
+    }
+
+    // Datos del acta que el grupo no tiene capturados. Son los mismos que la pantalla de oferta pide para
+    // marcar el acta como "Completa" (GruposOfertaController::actaCompleta: profesor, los tres firmantes
+    // guardados, fecha y horas), más el logotipo, que también se imprime en el acta.
+    // Solo cuentan los firmantes guardados en el grupo (los predeterminados de la pantalla no se imprimen).
+    private function faltantesActa($grupo)
+    {
+        $datos = [
+            'profesor' => $grupo->uidProfesor,
+            'secretario' => $grupo->uidSecretario,
+            'presidente' => $grupo->uidPresidente,
+            'supervisor' => $grupo->uidSupervisor,
+            'fecha' => $grupo->fechaIni,
+            'hora de inicio' => $grupo->horaIni,
+            'hora de término' => $grupo->horaFin,
+            'logotipo' => $this->logoSep($grupo->logoSep),
+        ];
+
+        return array_keys(array_filter($datos, function ($valor) { return empty($valor); }));
+    }
+
+    // Marca de agua diagonal, gris claro y semitransparente, para que se lea el acta debajo; al pie, qué falta
+    private function marcaAguaActa($pdf, array $faltantes)
+    {
+        $pdf->SetAlpha(0.18);
+        $pdf->SetTextColor(150, 150, 150);
+        // 54 pt mide ~184 mm: cabe en el ancho de la hoja (TCPDF toma una x negativa desde la orilla derecha)
+        $pdf->SetFont('helvetica', 'B', 54);
+        // Centrada en la hoja carta (215.9 x 279.4 mm), girada sobre su propio centro
+        $texto = 'ACTA INCOMPLETA';
+        $ancho = $pdf->GetStringWidth($texto);
+        $pdf->StartTransform();
+        $pdf->Rotate(55, 108, 140);
+        $pdf->Text(max(0, 108 - $ancho / 2), 140 - 10, $texto);
+        $pdf->StopTransform();
+        $pdf->SetAlpha(1);
+
+        // Debajo de las firmas, en el margen inferior
+        $pdf->SetTextColor(170, 0, 0);
+        $pdf->SetFont('helvetica', '', 7);
+        $pdf->Text(10, 272, 'Acta sin configurar por completo. Falta capturar en Oferta de asignaturas: '.implode(', ', $faltantes).'.');
+
+        // De vuelta a como lo espera writeHTML
+        $pdf->SetTextColor(0, 0, 0);
+        $pdf->SetFont('helvetica', '', 10);
+        $pdf->SetXY($pdf->getMargins()['left'], $pdf->getMargins()['top']);
+    }
+
+    // Plan de estudios con más alumnos en la hoja (en empate, el primero en orden de lista)
+    private function planDelGrupo(array $alumnos)
+    {
+        $conteo = [];
+        $fila = [];
+        foreach ($alumnos as $row) {
+            $clave = $row->idPlan;
+            $conteo[$clave] = ($conteo[$clave] ?? 0) + 1;
+            $fila[$clave] = $fila[$clave] ?? $row;
+        }
+        arsort($conteo); // conserva el orden de llegada entre iguales
+
+        return $fila[array_key_first($conteo)];
+    }
+
+    // Uid del firmante guardado en el acta del grupo; null si no se ha guardado. Sin predeterminados:
+    // así lo impreso coincide con la nota de faltantes de faltantesActa
+    private function uidFirmante($rol, $grupo)
+    {
+        $guardado = ['secretario' => $grupo->uidSecretario, 'presidente' => $grupo->uidPresidente, 'supervisor' => $grupo->uidSupervisor][$rol];
+
+        return !empty($guardado) ? $guardado : null;
+    }
+
+    // Nombres de todos los firmantes del lote en una sola consulta
+    private function nombresFirmantes(array $results)
+    {
+        $uids = [];
+        foreach ($results as $row) {
+            foreach (['secretario', 'presidente', 'supervisor'] as $rol) {
+                $uids[] = $this->uidFirmante($rol, $row);
+            }
+        }
+
+        return DB::table('persona')
+            ->whereIn('uid', array_unique(array_filter($uids)))
+            ->get(['uid', 'primerApellido', 'segundoApellido', 'nombre'])
+            ->mapWithKeys(function ($p) {
+                // Nombre como se firma: nombre(s) y apellidos, sin nulos
+                return [$p->uid => trim(implode(' ', array_filter(array_map('trim', [$p->nombre, $p->primerApellido, $p->segundoApellido]))))];
+            })
+            ->all();
+    }
+
+    // Imagen del logotipo del grupo (grupos.logoSep guarda el nombre del archivo), igual que lo muestra la
+    // pantalla de oferta: primero la imagen subida al catálogo de la API (storage/app/logotipos); si no la
+    // tiene, la de /secciones/img/logos del sitio, donde están los logotipos anteriores al catálogo.
+    // Regresa una ruta o '@'.contenido para TCPDF; null si el grupo no tiene logotipo o no se encontró.
+    private function logoSep($archivo)
+    {
+        $archivo = trim((string) $archivo);
+        // Solo un nombre de archivo de imagen: nunca una ruta ni una URL
+        if (!preg_match('/^[A-Za-z0-9._-]+\.(png|jpe?g|gif)$/i', $archivo) || strpos($archivo, '..') !== false)
+            return null;
+
+        if (array_key_exists($archivo, $this->logosLeidos))
+            return $this->logosLeidos[$archivo];
+
+        $imagen = null;
+        $ruta = 'logotipos/'.$archivo;
+        if (DB::table('logotipos')->where('archivo', $archivo)->exists() && Storage::disk('local')->exists($ruta)) {
+            $imagen = Storage::disk('local')->path($ruta);
+        } elseif ($url = config('siaweb.logos_url', self::LOGOS_URL)) {
+            try {
+                $respuesta = Http::timeout(10)->get(rtrim($url, '/').'/'.rawurlencode($archivo));
+                if ($respuesta->successful() && stripos((string) $respuesta->header('Content-Type'), 'image/') === 0)
+                    $imagen = '@'.$respuesta->body();
+            } catch (\Throwable $e) {
+                // Sin conexión con el sitio: la hoja sale sin logotipo y queda el aviso abajo
+            }
+        }
+
+        if ($imagen === null)
+            Log::warning('No se encontró la imagen del logotipo del grupo: '.$archivo);
+
+        return $this->logosLeidos[$archivo] = $imagen;
+    }
+
+    // Dibuja el logotipo del grupo dentro de la caja indicada (mm) sin deformarlo
+    private function dibujaLogoGrupo($pdf, $archivo, $x, $y, $w, $h, $alineacion)
+    {
+        $imagen = $this->logoSep($archivo);
+        if ($imagen)
+            $pdf->Image($imagen, $x, $y, $w, $h, '', '', '', false, 300, '', false, false, 0, $alineacion);
     }
 
     public function generatePaseLista(Request $request){
 
-        $validator = Validator::make($request->all(), [
-                                        'nivel' => 'required|max:255',
-                                        'carrera' => 'required|max:255',
-                                        'periodo' => 'required|max:255',
-                                        // 'asignatura' y 'grupo' ya no son obligatorios los dos a la vez:
-                                        // - si mandas asignatura y grupo: se muestra solo ese grupo+asignatura.
-                                        // - si mandas solo grupo: se muestran todas las asignaturas de ese grupo (salto de pagina entre asignaturas).
-                                        // - si mandas solo asignatura: se muestran todos los grupos de esa asignatura (salto de pagina entre grupos).
-                                        // Pero se debe mandar al menos uno de los dos.
-                                        'asignatura' => 'nullable|required_without:grupo|max:255',
-                                        'grupo' => 'nullable|required_without:asignatura|max:255'
-        ]);
+        // Nivel, periodo, carrera y turno son obligatorios; semestre, grupo y asignatura filtran.
+        // Sale una página por cada grupo + asignatura que cumpla los filtros (impresión en lote).
+        $validator = $this->validaFiltrosImpresion($request);
 
-         if ($validator->fails()) 
-            return $this->returnEstatus('Error en la validación de los datos',400,$validator->errors()); 
-     
+         if ($validator->fails())
+            return $this->returnEstatus('Error en la validación de los datos',400,$validator->errors());
+
         $orientation='P';
         $size='letter';
-        $nameReport='paseLista'.'_'.mt_rand(100, 999).'.pdf';   
-      
-        $results = $this->obtenerDatosAlumnos($request->nivel,$request->carrera,$request->periodo,$request->asignatura,$request->grupo);
+        $nameReport='paseLista'.'_'.mt_rand(100, 999).'.pdf';
+
+        $results = $this->alumnosPorFiltros($request);
 
         // Rutas de las imágenes para el encabezado y pie
         $imagePathEnc = public_path('images/encPag.png');
@@ -455,26 +600,8 @@ class DocumentosController extends Controller{
 
         if (!empty($results)) {
 
-            // Determinar como se deben agrupar los resultados en paginas:
-            // - Si mandan asignatura Y grupo: una sola lista (comportamiento original, sin agrupar).
-            // - Si mandan solo grupo (sin asignatura): una pagina por cada asignatura de ese grupo.
-            // - Si mandan solo asignatura (sin grupo): una pagina por cada grupo de esa asignatura.
-            if (!empty($request->grupo) && empty($request->asignatura)) {
-                $campoAgrupador = 'idAsignatura';
-            } elseif (!empty($request->asignatura) && empty($request->grupo)) {
-                $campoAgrupador = 'grupo';
-            } else {
-                $campoAgrupador = null;
-            }
-
-            if ($campoAgrupador !== null) {
-                $gruposDePagina = [];
-                foreach ($results as $fila) {
-                    $gruposDePagina[$fila->$campoAgrupador][] = $fila;
-                }
-            } else {
-                $gruposDePagina = [$results];
-            }
+            // Una página por grupo + asignatura (con grupo y asignatura sale una sola, como antes)
+            $gruposDePagina = $this->agrupaPorGrupoAsignatura($results);
 
             $primeraPagina = true;
 
@@ -486,6 +613,10 @@ class DocumentosController extends Controller{
                 $primeraPagina = false;
 
                 $primerElemento = $resultsPagina[0];
+
+                // El pase de lista solo lleva el escudo UAE del encabezado (encPag.png); el logotipo
+                // elegido en el acta del grupo va únicamente en el acta de examen
+
                  // Generar la tabla HTML para los datos
                 $html2 = '<table border="0" cellpadding="1" style ="font-family: Arial; font-size: 9pt; font-weight: bold; text-align: center; vertical-align: middle;">    
                     <tr>
@@ -588,25 +719,48 @@ class DocumentosController extends Controller{
            
             $pdf->Output($filePath, 'F');  // 'F' para guardar el archivo en el servidor
         
-            // Ahora puedes verificar si el archivo se ha guardado correctamente en la ruta especificada.
+            // La respuesta conserva la forma de siempre: la liga del PDF en "message"
             if (file_exists($filePath)) {
-                return response()->json([
-                    'status' => 200,  
-                    'message' => config('siaweb.reportes_url').$nameReport // Puedes devolver la ruta para fines de depuración
-                ]);
-            } else {
-                return response()->json([
-                    'status' => 500,
-                    'message' => 'Error al generar el reporte'
-                ]);
-            } 
+                return $this->returnEstatus(config('siaweb.reportes_url').$nameReport, 200, null);
+            }
+
+            return $this->returnEstatus('Error al generar el reporte', 500, null);
         }
-        else {
-            return response()->json([
-                'status' => 500,
-                'message' => 'No hay informacion para mostrar el grupo'
-            ]);
-           }   
+
+        return $this->returnEstatus('No hay alumnos inscritos con los filtros seleccionados', 404, null);
+    }
+
+    // Filtros comunes del pase de lista y del acta de examen
+    private function validaFiltrosImpresion(Request $request)
+    {
+        return Validator::make($request->all(), [
+            'nivel' => 'required|integer',
+            'carrera' => 'required|integer',
+            'periodo' => 'required|integer',
+            'turno' => 'required|integer',
+            'semestre' => 'nullable|integer',
+            'grupo' => 'nullable|string|max:8',
+            'asignatura' => 'nullable|string|max:255',
+        ]);
+    }
+
+    private function alumnosPorFiltros(Request $request)
+    {
+        return $this->obtenerDatosAlumnos(
+            $request->nivel, $request->carrera, $request->periodo,
+            $request->asignatura, $request->grupo, $request->turno, $request->semestre
+        );
+    }
+
+    // Agrupa los alumnos por grupo + asignatura, respetando el orden de la consulta
+    private function agrupaPorGrupoAsignatura(array $results)
+    {
+        $paginas = [];
+        foreach ($results as $fila) {
+            $paginas[$fila->grupo.'|'.$fila->idAsignatura][] = $fila;
+        }
+
+        return array_values($paginas);
     }
 
 
