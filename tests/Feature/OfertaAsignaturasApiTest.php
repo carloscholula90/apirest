@@ -121,6 +121,24 @@ class OfertaAsignaturasApiTest extends TestCase
             $table->time('horaInicio');
             $table->time('horaFin');
         });
+        // Horario del profesor: sus actividades capturadas; las clases salen de horarios
+        Schema::create('horarioProfesor', function (Blueprint $table) {
+            $table->integer('uid');
+            $table->integer('secuencia');
+            $table->date('fechaInicio');
+            $table->date('fechaFin');
+            $table->string('diaSemana');
+            $table->time('horaInicio');
+            $table->time('horaFin');
+            $table->integer('idTipoBloque');
+            // Llave real de siaweb_pruebas con diaSemana (migración 2026_12_16_000001); secuencia es la del empleado
+            $table->primary(['uid', 'secuencia', 'diaSemana', 'fechaInicio', 'horaInicio', 'horaFin', 'idTipoBloque']);
+        });
+        Schema::create('empleado', function (Blueprint $table) {
+            $table->integer('uid');
+            $table->integer('secuencia');
+            $table->date('fechabaja')->nullable();
+        });
         Schema::create('detasignatura', function (Blueprint $table) {
             $table->string('idAsignatura');
             $table->integer('idNivel');
@@ -858,5 +876,120 @@ class OfertaAsignaturasApiTest extends TestCase
         // Entre sus dos bloques cabe una clase; la que llega al segundo bloque no
         $this->previaGrupo1(2, '08:50', 2)->assertOk();
         $this->previaGrupo1(2, '10:30', 1)->assertStatus(400);
+    }
+
+    // Lo que la oferta de asignaturas captura en horarios aparece en el horario del profesor
+    public function test_horario_del_profesor_muestra_las_clases_de_la_oferta(): void
+    {
+        DB::table('tipoBloque')->insert(['idTipoBloque' => 2, 'descripcion' => 'NO DISPONIBLE', 'color' => '#FF0000', 'activo' => 1]);
+        DB::table('empleado')->insert(['uid' => 101, 'secuencia' => 1, 'fechabaja' => null]);
+
+        // Sin clases ni actividades no hay horario
+        $this->getJson('/api/horarioprofesor/101')->assertStatus(404);
+
+        // Grupo 1 (profesor 101): lunes 09:00 dos sesiones de 50 minutos
+        $this->putJson('/api/horarios/1', ['dias' => [['day' => 2, 'horaIni' => '09:00', 'sesiones' => 2]]])->assertOk();
+
+        $respuesta = $this->getJson('/api/horarioprofesor/101')->assertOk();
+        $respuesta->assertJsonCount(0, 'horariosProfesor')->assertJsonCount(1, 'clases');
+        $this->assertSame([
+            'grupoSec' => 1,
+            'idNivel' => 5,
+            'idPeriodo' => 112,
+            'idTurno' => 1,
+            'grupo' => '06M1A',
+            'idAsignatura' => 'LIAE05.I',
+            'asignatura' => 'INGLES I',
+            'diaSemana' => 'LUNES',
+            'horaInicio' => '09:00',
+            'horaFin' => '10:40',
+            'fechaInicio' => '2026-08-03',
+            'fechaFin' => '2026-08-10',
+        ], $respuesta->json('clases.0'));
+
+        // Otro profesor no ve esas clases
+        $this->getJson('/api/horarioprofesor/104')->assertStatus(404);
+
+        // Una actividad no puede caer encima de la clase; junto a ella sí
+        $actividad = [
+            'uid' => 101,
+            'fechaInicio' => '2026-08-01',
+            'fechaFin' => '2026-08-31',
+            'diaSemana' => 'LUNES',
+            'horaInicio' => '10:00',
+            'horaFin' => '11:00',
+            'idTipoBloque' => 2,
+        ];
+        $this->postJson('/api/horarioprofesor/create', $actividad)
+            ->assertStatus(400)
+            ->assertJsonPath('message', 'Se traslapa con la clase de LIAE05.I del grupo 06M1A el LUNES (09:00 - 10:40)');
+
+        $this->postJson('/api/horarioprofesor/create', ['horaInicio' => '10:40', 'horaFin' => '11:30'] + $actividad)->assertOk();
+        $this->getJson('/api/horarioprofesor/101')->assertOk()
+            ->assertJsonCount(1, 'horariosProfesor')
+            ->assertJsonCount(1, 'clases');
+
+        // Fuera de la vigencia de la clase tampoco choca
+        $this->postJson('/api/horarioprofesor/create', ['fechaInicio' => '2026-09-01', 'fechaFin' => '2026-09-30'] + $actividad)->assertOk();
+    }
+
+    // Varios bloques NO DISPONIBLE del mismo profesor; editar y borrar uno no toca los demás
+    public function test_horario_del_profesor_guarda_varios_bloques_y_los_edita_uno_por_uno(): void
+    {
+        DB::table('tipoBloque')->insert(['idTipoBloque' => 2, 'descripcion' => 'NO DISPONIBLE', 'color' => '#FF0000', 'activo' => 1]);
+        // Secuencia 1 dada de baja; la vigente es la 2
+        DB::table('empleado')->insert([
+            ['uid' => 101, 'secuencia' => 1, 'fechabaja' => '2025-12-31'],
+            ['uid' => 101, 'secuencia' => 2, 'fechabaja' => null],
+        ]);
+        $bloque = [
+            'uid' => 101,
+            'fechaInicio' => '2026-08-01',
+            'fechaFin' => '2026-12-31',
+            'diaSemana' => 'LUNES',
+            'horaInicio' => '08:00',
+            'horaFin' => '08:50',
+            'idTipoBloque' => 2,
+        ];
+
+        // Mismas horas, vigencia y tipo en dos días, y otro bloque el lunes: los tres se guardan
+        $this->postJson('/api/horarioprofesor/create', $bloque)->assertOk()->assertJsonPath('horarioProfesor.secuencia', 2);
+        $this->postJson('/api/horarioprofesor/create', ['diaSemana' => 'MARTES'] + $bloque)->assertOk();
+        $this->postJson('/api/horarioprofesor/create', ['horaInicio' => '12:00', 'horaFin' => '12:50'] + $bloque)->assertOk();
+
+        $this->assertSame(3, DB::table('horarioProfesor')->where('uid', 101)->where('secuencia', 2)->count());
+        $this->getJson('/api/horarioprofesor/101')->assertOk()->assertJsonCount(3, 'horariosProfesor');
+
+        // Una secuencia que no es del empleado o está dada de baja se rechaza; un no empleado también
+        $this->postJson('/api/horarioprofesor/create', ['secuencia' => 1, 'diaSemana' => 'JUEVES'] + $bloque)
+            ->assertStatus(400)->assertJsonPath('message', 'El profesor no es un empleado activo');
+        $this->postJson('/api/horarioprofesor/create', ['uid' => 999] + $bloque)->assertStatus(400);
+
+        $clave = '?diaSemana=LUNES&fechaInicio=2026-08-01&horaInicio=08:00:00&horaFin=08:50:00&idTipoBloque=2';
+
+        // Editar sin decir cuál bloque no procede
+        $this->putJson('/api/horarioprofesor/101/2', ['horaInicio' => '09:00', 'horaFin' => '09:50'] + $bloque)
+            ->assertStatus(400);
+
+        // Mover el lunes 08:00 a las 09:00 solo cambia ese bloque
+        $this->putJson('/api/horarioprofesor/101/2'.$clave, ['horaInicio' => '09:00', 'horaFin' => '09:50'] + $bloque)
+            ->assertOk()->assertJsonPath('horarioProfesor.diaSemana', 'LUNES');
+
+        $horas = DB::table('horarioProfesor')->orderBy('diaSemana')->orderBy('horaInicio')->get()
+            ->map(function ($h) {
+                return $h->diaSemana.' '.substr($h->horaInicio, 0, 5);
+            })->all();
+        $this->assertSame(['LUNES 09:00', 'LUNES 12:00', 'MARTES 08:00'], $horas);
+
+        // Editar sin cambiar nada no choca consigo mismo
+        $this->putJson('/api/horarioprofesor/101/2?diaSemana=MARTES&fechaInicio=2026-08-01&horaInicio=08:00&horaFin=08:50&idTipoBloque=2', ['diaSemana' => 'MARTES'] + $bloque)
+            ->assertOk();
+
+        // El bloque viejo ya no existe; borrar el martes deja los dos del lunes
+        $this->deleteJson('/api/horarioprofesor/101/2'.$clave)->assertStatus(404);
+        $this->deleteJson('/api/horarioprofesor/101/2?diaSemana=MARTES&fechaInicio=2026-08-01&horaInicio=08:00&horaFin=08:50&idTipoBloque=2')
+            ->assertOk();
+        $this->assertSame(2, DB::table('horarioProfesor')->where('diaSemana', 'LUNES')->count());
+        $this->assertSame(0, DB::table('horarioProfesor')->where('diaSemana', 'MARTES')->count());
     }
 }

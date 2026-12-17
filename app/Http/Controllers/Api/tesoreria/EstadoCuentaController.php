@@ -480,6 +480,7 @@ class EstadoCuentaController extends Controller{
             'ct.idServicioColegiatura',
             'ct.idServicioInscripcion',
             'ct.idServicioRecargo',
+            'ct.idServicioNotaCargo',
             'ct.idServicioNotaCredito',
             'ct.idServicioTraspasoSaldos1'
         )
@@ -493,10 +494,12 @@ class EstadoCuentaController extends Controller{
                                     'secuencia'   => 'required|integer',
                                     'idPeriodo'   => 'required|integer',
                                     'uidcajero'   => 'required|integer',
-                                    'fechaPago'   => 'required|date_format:Y-m-d',
+                                    // La pantalla de notas no envía fecha: se toma la de hoy
+                                    'fechaPago'   => 'nullable|date_format:Y-m-d',
                                     'movimientos' => 'required|array|min:1',
                                     'movimientos.*.idServicio' => 'required|integer',
                                     'movimientos.*.importe' => 'required|numeric|gt:0',
+                                    'movimientos.*.tipomovto' => 'nullable|in:C,A,c,a',
                                     'movimientos.*.idformaPago' => 'nullable|integer',
                                     'movimientos.*.cuatrodigitos' => 'nullable',
                                     'movimientos.*.transaccion' => 'nullable|string',
@@ -506,7 +509,7 @@ class EstadoCuentaController extends Controller{
         $secuencia = $data['secuencia'];
         $fecha = Carbon::createFromFormat(
             'Y-m-d',
-            $data['fechaPago'],
+            $data['fechaPago'] ?? now('America/Mexico_City')->format('Y-m-d'),
             'America/Mexico_City'
         )->startOfDay();
         $identificadorCaja = sprintf(
@@ -595,6 +598,19 @@ class EstadoCuentaController extends Controller{
         $tipoCobro = strtoupper(trim((string) $servicio->tipoCobro));
 
         if ($tipoCobro === 'ESPECIFICO') {
+            /*
+             * La nota de cargo siempre es cargo (C) y la nota de crédito
+             * siempre es abono (A), según los servicios configurados para el
+             * nivel, sin importar el tipomovto que envíe la pantalla.
+             */
+            if ($idServicio === (int) ($servicios->idServicioNotaCargo ?? 0)) {
+                $tipomovto = 'C';
+            } elseif ($idServicio === (int) ($servicios->idServicioNotaCredito ?? 0)) {
+                $tipomovto = 'A';
+            } else {
+                $tipomovto = strtoupper(trim((string) ($movimiento['tipomovto'] ?? 'A')));
+            }
+
             return $this->procesarServicioEspecifico(
                 $movimiento,
                 $servicio,
@@ -605,7 +621,8 @@ class EstadoCuentaController extends Controller{
                 $fecha,
                 $folio,
                 $tipoOrigen,
-                $identificadorOrigen
+                $identificadorOrigen,
+                $tipomovto === 'C'
             );
         }
 
@@ -634,7 +651,8 @@ class EstadoCuentaController extends Controller{
         Carbon $fechaPago,
         int $folio,
         string $tipoOrigen,
-        string $identificadorOrigen
+        string $identificadorOrigen,
+        bool $soloCargo = false
     ): array {
         $importe = round((float) ($movimiento['importe'] ?? 0), 2);
 
@@ -670,6 +688,27 @@ class EstadoCuentaController extends Controller{
         ];
 
         $aplicaciones = [];
+
+        // Nota de cargo: solo genera el cargo, sin abono ni forma de pago.
+        if ($soloCargo) {
+            $this->crearMovimiento(array_merge($datosBase, [
+                'tipomovto' => 'C',
+                'idformaPago' => null,
+                'cuatrodigitos' => null,
+            ]));
+
+            return [
+                'importeOriginal' => $importe,
+                'importeAplicado' => 0.0,
+                'importeRestante' => $importe,
+                'aplicaciones' => [[
+                    'idServicio' => $idServicio,
+                    'referencia' => $referencia,
+                    'importe' => $importe,
+                    'accion' => 'nota_cargo',
+                ]],
+            ];
+        }
 
         if ((int) ($servicio->cargoAutomatico ?? 0) === 1) {
             $this->crearMovimiento(array_merge($datosBase, [
@@ -754,8 +793,10 @@ class EstadoCuentaController extends Controller{
             $movimiento['idServicio'] = (int) substr($referencia, 0, 3);
         }
 
-        // Consecutivo automático
-        DB::statement("SET @origen = 'LARAVEL'");
+        // Consecutivo automático (@origen es variable de MySQL; SQLite local no la tiene)
+        if (DB::getDriverName() === 'mysql') {
+            DB::statement("SET @origen = 'LARAVEL'");
+        }
         $movimiento['consecutivo'] =
             $this->siguienteConsecutivo($data['uid'], $data['secuencia'], $data['idPeriodo']);
 
@@ -1826,7 +1867,8 @@ class EstadoCuentaController extends Controller{
     }
 
     private function desbloquearAlumnosProcesados(array $alumnos): void {
-        if (empty($alumnos)) {
+        // El procedimiento saldo solo existe en MySQL (no en SQLite local)
+        if (empty($alumnos) || DB::getDriverName() !== 'mysql') {
             return;
         }
 

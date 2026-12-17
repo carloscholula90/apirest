@@ -506,7 +506,7 @@
     setTimeout(function () {
       for (var i = 0; i < rutas.length; i++) {
         var r = rutas[i];
-        var coincide = r[0] === metodo && ruta.match(r[1]);
+        var coincide = r[0] === metodo && ruta.split('?')[0].match(r[1]);
         if (!coincide) continue;
         try {
           var respuesta = r[2](coincide, datos || {});

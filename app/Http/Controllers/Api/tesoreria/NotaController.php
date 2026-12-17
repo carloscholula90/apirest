@@ -21,7 +21,7 @@ class NotaController extends Controller{
                                     $join->on('ct.idServicioNotaCargo', '=', 's.idServicio')
                                         ->orOn('ct.idServicioNotaCredito', '=', 's.idServicio');
                                 })
-                                ->where('ct.idNivel', 5)
+                                ->where('ct.idNivel', $idNivel)
                                 ->select(
                                     's.idServicio',
                                     's.descripcion',

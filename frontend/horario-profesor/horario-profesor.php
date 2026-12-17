@@ -258,11 +258,6 @@ $apiUrl = rtrim(getenv('SIAWEB_API_URL') ?: 'https://api.pruebas.siaweb.com.mx/a
 
     <div class="siaweb-ep" id="ep-pantalla-horario">
 
-      <div class="mb-4">
-        <h1 class="ep-titulo">Horario del profesor</h1>
-        <p class="ep-subtitulo">Arma el horario semanal de cada profesor en bloques de 50 minutos (cada bloque cuenta como 1 hora). Los recesos del turno se pintan solos.</p>
-      </div>
-
       <div id="ep-alerta-general" class="d-none mb-3"></div>
 
       <div class="card mb-4">
@@ -685,6 +680,7 @@ $(function () {
   'use strict';
 
   var MODULO = 50; // minutos por bloque; equivale a 1 hora
+  var CLASE = { descripcion: 'CLASE', color: '#2F6A95' }; // bloques que vienen de la oferta de asignaturas
   var TODOS = 'todos';
 
   var estado = {
@@ -694,6 +690,7 @@ $(function () {
     tipos: [],
     defaults: [],
     horario: [],
+    clases: [], // de la oferta de asignaturas; solo consulta
     bloque: null // { dia, registro|null }
   };
 
@@ -731,6 +728,15 @@ $(function () {
     return { inicio: $('#ep-vigencia-inicio').val(), fin: $('#ep-vigencia-fin').val() };
   }
 
+  // Actividades capturadas aquí más las clases de la oferta
+  function actividades() {
+    return estado.horario.concat(estado.clases);
+  }
+
+  function tipoDe(h) {
+    return h.grupoSec ? CLASE : (h.tipo_bloque || tipoPorId(h.idTipoBloque) || {});
+  }
+
   function enVigencia(h) {
     var v = vigencia();
     return (!v.inicio || String(h.fechaFin).substr(0, 10) >= v.inicio)
@@ -758,6 +764,18 @@ $(function () {
       var r = rangoDia(t, dia);
       return r && EP.hora(h.horaInicio) >= r.inicio && EP.hora(h.horaFin) <= r.fin;
     }) || null;
+  }
+
+  // La tabla no tiene id por bloque: se identifica con sus datos actuales en la cadena de consulta.
+  // secuencia es la del empleado, igual para todos sus bloques.
+  function rutaBloque(h) {
+    return '/horarioprofesor/' + h.uid + '/' + h.secuencia + '?' + $.param({
+      diaSemana: h.diaSemana,
+      fechaInicio: String(h.fechaInicio).substr(0, 10),
+      horaInicio: h.horaInicio,
+      horaFin: h.horaFin,
+      idTipoBloque: h.idTipoBloque
+    });
   }
 
   // ---------- Renglones de la cuadrícula ----------
@@ -813,7 +831,7 @@ $(function () {
   }
 
   function vistaGlobal() {
-    var bloques = estado.horario.filter(enVigencia);
+    var bloques = actividades().filter(enVigencia);
     var numeros = {};
     estado.turnos.forEach(function (t) { t.dias.forEach(function (d) { numeros[d.numero] = true; }); });
     bloques.forEach(function (h) { var n = EP.diaNumero(h.diaSemana); if (n) numeros[n] = true; });
@@ -863,11 +881,12 @@ $(function () {
 
     var ocupado = {};
     var bloques = '';
-    estado.horario.filter(enVigencia).forEach(function (h) {
+    actividades().filter(enVigencia).forEach(function (h) {
       var numero = EP.diaNumero(h.diaSemana);
       var col = columna(numero);
       var ini = EP.minutos(h.horaInicio), fin = EP.minutos(h.horaFin);
-      var t = h.tipo_bloque || tipoPorId(h.idTipoBloque) || {};
+      var t = tipoDe(h);
+      var clave = h.grupoSec ? 'clase' : h.idTipoBloque;
       var deTurno = turnoDeBloque(h);
       var rangoVista = vista.turno ? rangoDia(vista.turno, numero) : null;
       // En la vista de un turno, es propia si cae completa dentro del horario de ese turno ese día
@@ -890,7 +909,7 @@ $(function () {
         if (propio || vista.modo === TODOS) resultado.ocultos++;
         return;
       }
-      if (propio) resultado.minutosPorTipo[h.idTipoBloque] = (resultado.minutosPorTipo[h.idTipoBloque] || 0) + fin - ini;
+      if (propio) resultado.minutosPorTipo[clave] = (resultado.minutosPorTipo[clave] || 0) + fin - ini;
       for (var r = pos.desde; r <= pos.hasta; r++) ocupado[numero + '@' + r] = true;
 
       var estilo = 'grid-column:' + col + ';grid-row:' + (pos.desde + 2) + ' / ' + (pos.hasta + 3) + ';border-color:' + colorTipo(t) + ';background:' + colorTipo(t) + '22';
@@ -898,8 +917,12 @@ $(function () {
       if (!propio) {
         bloques += '<div class="hblk otro" style="' + estilo + '" title="Ocupado en otro turno"><strong>OCUPADO</strong><span>'
           + EP.escapar(deTurno ? deTurno.descripcion : 'Otro turno') + ' · ' + EP.hora(h.horaInicio) + ' – ' + EP.hora(h.horaFin) + '</span></div>';
+      } else if (h.grupoSec) {
+        // Clase de la oferta de asignaturas: se cambia en esa pantalla, aquí solo se consulta
+        bloques += '<div class="hblk fixed" style="' + estilo + ';border-style:solid" title="' + EP.escapar(h.idAsignatura + ' ' + h.asignatura) + ' (oferta de asignaturas)">'
+          + '<strong>CLASE ' + EP.escapar(h.grupo) + '</strong><span>' + EP.escapar(h.idAsignatura) + ' · ' + EP.hora(h.horaInicio) + ' – ' + EP.hora(h.horaFin) + '</span></div>';
       } else if (opciones.editable) {
-        bloques += '<button type="button" class="hblk" data-secuencia="' + h.secuencia + '" style="' + estilo + '" aria-label="Editar '
+        bloques += '<button type="button" class="hblk" data-indice="' + estado.horario.indexOf(h) + '" style="' + estilo + '" aria-label="Editar '
           + EP.escapar($.trim(t.descripcion)) + ', ' + EP.diaNombre(h.diaSemana) + ' ' + EP.hora(h.horaInicio) + ' a ' + EP.hora(h.horaFin) + '">' + texto + '</button>';
       } else {
         bloques += '<div class="hblk fixed" style="' + estilo + ';border-style:solid">' + texto
@@ -975,8 +998,10 @@ $(function () {
     $zona.html('<div class="table-empty"><span class="spinner-border spinner-border-sm" role="status"></span><span>Cargando horario…</span></div>');
     return EP.api('GET', '/horarioprofesor/' + estado.profesor.uid, null, { vacioEn404: true }).done(function (r) {
       estado.horario = (r && r.horariosProfesor) || [];
+      estado.clases = (r && r.clases) || [];
     }).fail(function (mensaje) {
       estado.horario = [];
+      estado.clases = [];
       EP.mostrarAlerta($('#ep-alerta-general'), 'No se pudo cargar el horario del profesor. ' + mensaje);
     });
   }
@@ -990,6 +1015,7 @@ $(function () {
         return '<span class="leyenda-item"><span class="leyenda-muestra" style="border-color:' + colorTipo(t) + ';background:' + colorTipo(t) + '22"></span>'
           + EP.escapar($.trim(t.descripcion)) + '</span>';
       });
+    items.push('<span class="leyenda-item"><span class="leyenda-muestra" style="border-color:' + CLASE.color + ';background:' + CLASE.color + '22"></span>CLASE (oferta de asignaturas)</span>');
     var turno = turnoActual();
     if (turno) {
       defaultsDe(turno.idTurno).forEach(function (d) {
@@ -1028,8 +1054,9 @@ $(function () {
 
     var total = 0;
     var detalle = Object.keys(res.minutosPorTipo).map(function (id) {
-      var t = tipoPorId(id) || { descripcion: 'TIPO ' + id };
-      if (Number(t.pagable) !== 0) total += res.minutosPorTipo[id];
+      // Las clases se muestran pero no suman a las horas pagables: el pago solo toma el horario capturado aquí
+      var t = id === 'clase' ? CLASE : (tipoPorId(id) || { descripcion: 'TIPO ' + id });
+      if (id !== 'clase' && Number(t.pagable) !== 0) total += res.minutosPorTipo[id];
       return '<span class="leyenda-item"><span class="leyenda-muestra" style="border-color:' + colorTipo(t) + ';background:' + colorTipo(t) + '22"></span>'
         + EP.escapar($.trim(t.descripcion)) + ': <strong>' + textoHoras(res.minutosPorTipo[id]) + '</strong></span>';
     });
@@ -1058,7 +1085,7 @@ $(function () {
       EP.api('GET', '/profesores/nuevo/' + encodeURIComponent(texto)).done(function (r) {
         var lista = r.profesores || [];
         $resultados.html(lista.length ? lista.map(function (p) {
-          return '<button type="button" class="list-group-item list-group-item-action" role="option" data-uid="' + EP.escapar(p.uid) + '" data-nombre="'
+          return '<button type="button" class="list-group-item list-group-item-action" role="option" data-uid="' + EP.escapar(p.uid) + '" data-secuencia="' + EP.escapar(p.secuencia || '') + '" data-nombre="'
             + EP.escapar(nombreCompleto(p)) + '"><strong>' + EP.escapar(nombreCompleto(p)) + '</strong> <span class="text-muted">· UID ' + EP.escapar(p.uid) + '</span></button>';
         }).join('') : '<div class="list-group-item text-muted">No se encontraron profesores.</div>').removeClass('d-none');
         $buscar.attr('aria-expanded', 'true');
@@ -1070,7 +1097,7 @@ $(function () {
 
   $resultados.on('click', '[data-uid]', function () {
     var $item = $(this);
-    estado.profesor = { uid: Number($item.data('uid')), nombre: String($item.data('nombre')) };
+    estado.profesor = { uid: Number($item.data('uid')), secuencia: Number($item.data('secuencia')) || null, nombre: String($item.data('nombre')) };
     $buscar.val(estado.profesor.nombre);
     cerrarResultados();
     $('#ep-profesor-uid').text(estado.profesor.uid);
@@ -1079,9 +1106,15 @@ $(function () {
     EP.limpiarAlerta($('#ep-alerta-general'));
     cargarHorario().done(function () {
       // Propone la vigencia más reciente del profesor; si no tiene horario, el semestre a partir de hoy
-      var ultima = estado.horario.slice().sort(function (a, b) { return String(b.fechaFin).localeCompare(String(a.fechaFin)); })[0];
+      var ultima = actividades().sort(function (a, b) { return String(b.fechaFin).localeCompare(String(a.fechaFin)); })[0];
       $('#ep-vigencia-inicio').val(ultima ? String(ultima.fechaInicio).substr(0, 10) : EP.hoyIso());
       $('#ep-vigencia-fin').val(ultima ? String(ultima.fechaFin).substr(0, 10) : EP.hoyIso(180));
+      // Abre en el turno de ese horario (la clase trae su turno); si no, se queda el turno elegido
+      var turnoUltima = ultima ? (turnoPorId(ultima.idTurno) || turnoDeBloque(ultima)) : null;
+      if (turnoUltima) {
+        estado.idTurno = turnoUltima.idTurno;
+        $('#ep-sel-turno').val(turnoUltima.idTurno);
+      }
     }).always(pintarTodo);
   });
 
@@ -1197,8 +1230,7 @@ $(function () {
   });
 
   $zona.on('click', 'button.hblk', function () {
-    var secuencia = Number($(this).data('secuencia'));
-    var registro = estado.horario.find(function (h) { return Number(h.secuencia) === secuencia; });
+    var registro = estado.horario[Number($(this).data('indice'))];
     if (registro) abrirBloque(EP.diaNumero(registro.diaSemana), registro);
   });
 
@@ -1231,22 +1263,26 @@ $(function () {
       return EP.mostrarAlerta($error, 'Se traslapa con ' + $.trim(tr.descripcion) + ' del turno (' + EP.hora(receso.horaInicio) + ' – ' + EP.hora(receso.horaFin) + ').');
     }
     // No puede chocar con otra actividad del profesor, aunque sea de otro turno
-    var choque = estado.horario.find(function (h) {
-      return (!b.registro || Number(h.secuencia) !== Number(b.registro.secuencia))
+    var choque = actividades().find(function (h) {
+      return h !== b.registro
         && EP.diaNumero(h.diaSemana) === b.dia
         && String(h.fechaInicio).substr(0, 10) <= datos.fechaFin && String(h.fechaFin).substr(0, 10) >= datos.fechaInicio
         && EP.seEmpalman(inicio, fin, h.horaInicio, h.horaFin);
     });
     if (choque) {
-      var tc = choque.tipo_bloque || tipoPorId(choque.idTipoBloque) || {};
+      if (choque.grupoSec) {
+        return EP.mostrarAlerta($error, 'Se traslapa con la clase de ' + choque.idAsignatura + ' del grupo ' + choque.grupo + ' el ' + EP.DIAS[b.dia]
+          + ' (' + EP.hora(choque.horaInicio) + ' – ' + EP.hora(choque.horaFin) + ').');
+      }
+      var tc = tipoDe(choque);
       var turnoChoque = turnoDeBloque(choque);
       return EP.mostrarAlerta($error, 'Se traslapa con ' + $.trim(tc.descripcion) + ' del ' + EP.DIAS[b.dia] + ' (' + EP.hora(choque.horaInicio) + ' – '
         + EP.hora(choque.horaFin) + ')' + (turnoChoque ? ' en el turno ' + turnoChoque.descripcion : '') + '.');
     }
 
     var peticion = b.registro
-      ? EP.api('PUT', '/horarioprofesor/' + estado.profesor.uid + '/' + b.registro.secuencia, datos)
-      : EP.api('POST', '/horarioprofesor/create', $.extend({ uid: estado.profesor.uid }, datos));
+      ? EP.api('PUT', rutaBloque(b.registro), datos)
+      : EP.api('POST', '/horarioprofesor/create', $.extend({ uid: estado.profesor.uid, secuencia: estado.profesor.secuencia }, datos));
 
     var $boton = $(this).find('[type=submit]');
     EP.bloquearBoton($boton, true);
@@ -1273,7 +1309,7 @@ $(function () {
       texto: 'Se eliminará ' + $.trim(t.descripcion) + ' del ' + EP.diaNombre(r.diaSemana) + ' (' + EP.hora(r.horaInicio) + ' – ' + EP.hora(r.horaFin) + ') del horario de ' + estado.profesor.nombre + '.',
       resumen: ['Estas horas dejan de contar para el cálculo del pago del periodo.'],
       alConfirmar: function () {
-        return EP.api('DELETE', '/horarioprofesor/' + estado.profesor.uid + '/' + r.secuencia).done(function () {
+        return EP.api('DELETE', rutaBloque(r)).done(function () {
           cargarHorario().always(pintarTodo);
         });
       }
@@ -1288,8 +1324,9 @@ $(function () {
     var res = construirCuadricula(vistaGlobal(), { editable: false });
     var total = 0;
     var horas = Object.keys(res.minutosPorTipo).map(function (id) {
-      var t = tipoPorId(id) || { descripcion: 'TIPO ' + id };
-      if (Number(t.pagable) !== 0) total += res.minutosPorTipo[id];
+      // Las clases se muestran pero no suman a las horas pagables: el pago solo toma el horario capturado aquí
+      var t = id === 'clase' ? CLASE : (tipoPorId(id) || { descripcion: 'TIPO ' + id });
+      if (id !== 'clase' && Number(t.pagable) !== 0) total += res.minutosPorTipo[id];
       return EP.escapar($.trim(t.descripcion)) + ': ' + textoHoras(res.minutosPorTipo[id]);
     });
     $('#ep-impresion').html(
